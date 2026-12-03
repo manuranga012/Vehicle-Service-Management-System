@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Vehicle Service Management System (AutoCare VSMS)
 
 ## 1. Project Introduction
@@ -245,3 +246,7 @@ Run the full automated `unittest` suite (tests OTP hashing/expiry/attempts, SMTP
 2. **Vehicle Categories & Dynamic Services:** Add a *Two Wheeler - Without Gear* and an *Electric Two Wheeler* under **My Vehicles**, then open **Book Service** and switch vehicles — verify only compatible services and skill-matched mechanics appear.
 3. **Notifications & Workflow:** Submit a booking → Approve (Admin) → Assign Mechanic (Admin) → Start & Complete Service (Mechanic) → Generate Bill (Admin). Check the **Notification Bell** on the Customer topbar at each step and mark notifications as read.
 4. **Feedback & Ratings:** On a `Completed` or `Bill Generated` booking, click **Rate & Review Service** on the Customer Bookings page, submit 1–5 star ratings and comments, then view the ratings and updated mechanic averages on **Admin → Feedback & Ratings**.
+=======
+# Vehicle-Service-Management-System
+A web-based vehicle service management system using HTML, CSS, JavaScript, Python Flask and SQLite.
+>>>>>>> 085cccd52adc8348d89c1a60f5013a68500159e7
