@@ -112,7 +112,7 @@ Open `http://127.0.0.1:5000` in Google Chrome.
 
 ## 10. Known Errors or Limitations
 
-1. **SMTP Required for Live OTP Emails:** Without `VSMS_SMTP_HOST`, `VSMS_SMTP_USER`, and `VSMS_SMTP_PASSWORD` set via `.env` (see `.env.example`) or OS environment variables, sending registration OTP emails fails cleanly with an explicit SMTP configuration error message (no fake OTPs are displayed or claimed as sent).
+1. **OTP Delivery Modes (Sandbox + Live SMTP):** By default (`VSMS_OTP_SANDBOX=auto`), when SMTP credentials are not configured in `.env` / OS environment variables, registration uses **Sandbox OTP Verification Mode** (displaying the 6-digit demo OTP on `/verify-otp` while still enforcing hashed storage, expiry, and attempt limits). When `VSMS_SMTP_HOST`, `VSMS_SMTP_USER`, and `VSMS_SMTP_PASSWORD` are configured (or `VSMS_OTP_SANDBOX=false`), OTPs are sent via SMTP and failures are reported explicitly without faking delivery.
 2. **Strict 10-Digit Phone Validation:** Customer and Mechanic forms enforce exact 10-digit (`0-9`) phone numbers on both frontend JS (`static/js/main.js`) and backend (`backend/validators.py`).
 3. **AUTOCARE Branding:** Replaced the placeholder `VS` badge across all pages, dashboards, invoices, and favicon with transparent `static/images/autocare-logo.png`.
 4. **Development Server:** `app.py` uses Flask's built-in development server (`debug=True`). For production deployment, run with a WSGI server (Waitress/Gunicorn) and set `VSMS_SECRET_KEY`.

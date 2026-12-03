@@ -7,7 +7,7 @@
     <div class="auth-header">
       <img src="{{ url_for('static', filename='images/autocare-logo.png') }}" alt="AUTOCARE Logo" class="brand-logo-img">
       <h1>Verify Email OTP</h1>
-      <p>Enter the 6-digit verification code sent to your email address to activate your Customer or Mechanic account.</p>
+      <p>Enter the 6-digit verification code to activate your Customer or Mechanic account.</p>
     </div>
 
     {% with messages = get_flashed_messages(with_categories=true) %}
@@ -22,6 +22,23 @@
         </div>
       {% endif %}
     {% endwith %}
+
+    {% if sandbox_otp %}
+      <div style="background:#fff7ed; border:1px dashed #f97316; border-radius:8px; padding:0.9rem 1rem; margin-bottom:1.1rem; text-align:center;">
+        <div style="font-size:0.78rem; font-weight:700; text-transform:uppercase; color:#c2410c; letter-spacing:0.05em;">
+          Sandbox OTP Verification Mode
+        </div>
+        <div style="font-size:1.65rem; font-weight:800; letter-spacing:0.28em; color:#0b192c; margin:0.35rem 0;">
+          {{ sandbox_otp }}
+        </div>
+        <div style="font-size:0.78rem; color:#475569; margin-bottom:0.5rem;">
+          SMTP email is not configured, so this demo OTP is shown locally for verification.
+        </div>
+        <button type="button" class="btn btn-accent btn-sm" onclick="document.getElementById('otpCode').value='{{ sandbox_otp }}';">
+          Fill OTP Automatically
+        </button>
+      </div>
+    {% endif %}
 
     <form method="POST" action="{{ url_for('main.verify_otp') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

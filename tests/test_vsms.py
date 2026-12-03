@@ -95,9 +95,10 @@ class TestVSMSUpgraded(unittest.TestCase):
         self.assertEqual(no_csrf.status_code, 400)
 
     def test_smtp_failure_never_pretends_otp_sent(self):
-        # Override mail sender to simulate unconfigured/failed SMTP
+        # When Sandbox Mode is disabled ('false') and SMTP is unconfigured, registration fails honestly
         self.app.config["MAIL_SENDER"] = None
         self.app.config["SMTP_HOST"] = ""
+        self.app.config["OTP_SANDBOX_MODE"] = "false"
         resp = self._post(
             "/register",
             {
@@ -120,6 +121,72 @@ class TestVSMSUpgraded(unittest.TestCase):
         ).fetchone()
         conn.close()
         self.assertIsNone(user)
+
+    def test_sandbox_otp_mode_for_customer_and_mechanic(self):
+        # Default auto sandbox mode without SMTP displays Sandbox OTP and enforces real verification
+        self.app.config["MAIL_SENDER"] = None
+        self.app.config["SMTP_HOST"] = ""
+        self.app.config["OTP_SANDBOX_MODE"] = "auto"
+
+        reg = self._post(
+            "/register",
+            {
+                "full_name": "Sandbox Customer",
+                "email": "sandboxcust@example.com",
+                "phone": "9876501234",
+                "address": "Bengaluru",
+                "password": "Password@1",
+                "confirm_password": "Password@1",
+            },
+            form_page="/register",
+            follow_redirects=True,
+        )
+        self.assertIn(b"Sandbox OTP Verification Mode", reg.data)
+        otp_match = re.search(rb"Sandbox OTP Verification Mode[\s\S]*?>\s*(\d{6})\s*<", reg.data)
+        self.assertIsNotNone(otp_match)
+        sandbox_otp = otp_match.group(1).decode("utf-8")
+
+        ver = self._post(
+            "/verify-otp",
+            {"email": "sandboxcust@example.com", "otp": sandbox_otp},
+            form_page="/verify-otp",
+            follow_redirects=True,
+        )
+        self.assertIn(b"OTP verified! Your account is now active", ver.data)
+
+        login_ok = self.login("sandboxcust@example.com", "Password@1", follow_redirects=True)
+        self.assertIn(b"Customer Dashboard", login_ok.data)
+        self.logout()
+
+        # Admin adds mechanic in Sandbox Mode -> shows Sandbox OTP and allows mechanic verification
+        self.login("admin@vsms.com", "Admin@123")
+        mech_add = self._post(
+            "/admin/mechanics/add",
+            {
+                "full_name": "Sandbox Mech",
+                "email": "sandboxmech@vsms.com",
+                "phone": "9876509999",
+                "password": "Password@1",
+            },
+            form_page="/admin/mechanics",
+            follow_redirects=True,
+        )
+        self.assertIn(b"Sandbox OTP Mode active", mech_add.data)
+        mech_otp_match = re.search(rb"verification OTP:\s*(\d{6})", mech_add.data)
+        self.assertIsNotNone(mech_otp_match)
+        self.logout()
+
+        m_ver = self._post(
+            "/verify-otp",
+            {"email": "sandboxmech@vsms.com", "otp": mech_otp_match.group(1).decode("utf-8")},
+            form_page="/verify-otp",
+            follow_redirects=True,
+        )
+        self.assertIn(b"OTP verified! Your account is now active", m_ver.data)
+
+        m_login = self.login("sandboxmech@vsms.com", "Password@1", follow_redirects=True)
+        self.assertIn(b"Mechanic Workshop Dashboard", m_login.data)
+        self.logout()
 
     def test_customer_and_mechanic_otp_verification_expiry_and_attempts(self):
         # 1. Customer registers -> receives OTP email (hashed in DB)

@@ -133,6 +133,7 @@ OTP verification emails (and optional booking-status email alerts) use **environ
 | `VSMS_SMTP_USE_SSL` | Enable implicit SSL (`true` / `false`) | `false` |
 | `VSMS_OTP_EXPIRY_MINUTES` | OTP validity window in minutes (default `10`) | `10` |
 | `VSMS_OTP_MAX_ATTEMPTS` | Failed verification attempt limit (default `5`) | `5` |
+| `VSMS_OTP_SANDBOX` | `auto` (default: Sandbox OTP when SMTP unset), `true`, or `false` | `auto` |
 
 ### Option A: Using a `.env` File (Recommended)
 
@@ -157,7 +158,7 @@ python app.py
 
 *(Port `465` automatically enables `SMTP_SSL`, and port `587` uses `STARTTLS`.)*
 
-> **Important Behavior:** If SMTP credentials are missing or email delivery fails, the application **never pretends an OTP was sent** — it reports the exact SMTP delivery error honestly on screen.
+> **Sandbox vs Live SMTP Behavior:** By default (`VSMS_OTP_SANDBOX=auto`), when SMTP credentials are not configured, registration switches to **Sandbox OTP Verification Mode** and displays the 6-digit demo OTP directly on the `/verify-otp` screen (still hashed in SQLite, with 10-minute expiry and 5-attempt limits). Once SMTP credentials are configured (or if `VSMS_OTP_SANDBOX=false`), OTPs are sent exclusively via email and delivery failures are reported honestly on screen.
 
 ---
 

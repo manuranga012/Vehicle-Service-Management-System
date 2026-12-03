@@ -5,7 +5,7 @@ from flask import Blueprint, current_app, flash, g, redirect, render_template, r
 from werkzeug.utils import secure_filename
 
 from backend.auth import hash_password, role_required
-from backend.email_service import send_otp_email
+from backend.email_service import deliver_otp
 from backend.security import create_otp_record
 from backend.services import create_notification, find_matching_mechanics
 from backend.validators import (
@@ -227,7 +227,7 @@ def resend_customer_otp(user_id):
     _, otp_code, _ = create_otp_record(
         db, customer["id"], customer["email"], "customer_registration", expiry_mins, max_attempts
     )
-    ok, mail_msg = send_otp_email(
+    ok, delivery_mode, mail_msg = deliver_otp(
         customer["email"], customer["full_name"], otp_code, "customer_registration", expiry_mins
     )
     if not ok:
@@ -236,7 +236,13 @@ def resend_customer_otp(user_id):
         return redirect(url_for("admin.customers"))
 
     db.commit()
-    flash(f"Verification OTP resent to {customer['email']}.", "success")
+    if delivery_mode == "sandbox":
+        flash(
+            f"Sandbox OTP Mode for {customer['email']}: verification OTP is {otp_code} (enter at /verify-otp).",
+            "info",
+        )
+    else:
+        flash(f"Verification OTP resent to {customer['email']}.", "success")
     return redirect(url_for("admin.customers"))
 
 
@@ -740,12 +746,17 @@ def add_mechanic():
     _, otp_code, _ = create_otp_record(
         db, user_id, email, "mechanic_registration", expiry_mins, max_attempts
     )
-    sent_ok, mail_msg = send_otp_email(
+    ok, delivery_mode, mail_msg = deliver_otp(
         email, full_name, otp_code, "mechanic_registration", expiry_mins
     )
     db.commit()
 
-    if sent_ok:
+    if ok and delivery_mode == "sandbox":
+        flash(
+            f"Mechanic '{full_name}' created (Pending OTP). Sandbox OTP Mode active — verification OTP: {otp_code} (verify at /verify-otp).",
+            "info",
+        )
+    elif ok:
         flash(
             f"Mechanic '{full_name}' created and verification OTP sent to {email}. Mechanic must verify OTP before logging in.",
             "success",
@@ -785,16 +796,22 @@ def resend_mechanic_otp(mechanic_id):
     _, otp_code, _ = create_otp_record(
         db, mech["user_id"], mech["email"], "mechanic_registration", expiry_mins, max_attempts
     )
-    sent_ok, mail_msg = send_otp_email(
+    ok, delivery_mode, mail_msg = deliver_otp(
         mech["email"], mech["full_name"], otp_code, "mechanic_registration", expiry_mins
     )
-    if not sent_ok:
+    if not ok:
         db.rollback()
         flash(f"Failed to send OTP to {mech['email']}: {mail_msg}", "danger")
         return redirect(url_for("admin.mechanics"))
 
     db.commit()
-    flash(f"Verification OTP sent to {mech['email']}.", "success")
+    if delivery_mode == "sandbox":
+        flash(
+            f"Sandbox OTP Mode for {mech['email']}: verification OTP is {otp_code} (enter at /verify-otp).",
+            "info",
+        )
+    else:
+        flash(f"Verification OTP sent to {mech['email']}.", "success")
     return redirect(url_for("admin.mechanics"))
 
 
