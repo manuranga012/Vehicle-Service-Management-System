@@ -1,0 +1,126 @@
+{% extends "dashboard_base.html" %}
+{% block title %}Service Bill #{{ bill.id }} | AutoCare VSMS{% endblock %}
+{% block page_title %}Service Invoice #{{ bill.id }}{% endblock %}
+
+{% block content %}
+<div class="invoice-actions">
+  <div>
+    {% if current_user.role == 'admin' %}
+      <a href="{{ url_for('admin.bills') }}" class="btn btn-outline btn-sm">&larr; Back to Billing History</a>
+    {% else %}
+      <a href="{{ url_for('customer.bookings') }}" class="btn btn-outline btn-sm">&larr; Back to My Bookings</a>
+    {% endif %}
+  </div>
+  <button type="button" id="printBillBtn" class="btn btn-primary btn-sm">
+    Print / Save as PDF
+  </button>
+</div>
+
+<div class="invoice-card">
+  <div class="invoice-header">
+    <div>
+      <div style="display: flex; align-items: center; gap: 0.65rem; margin-bottom: 0.45rem;">
+        <img src="{{ url_for('static', filename='images/autocare-logo.png') }}" alt="AUTOCARE Logo" class="invoice-logo-img">
+        <div>
+          <h2 style="font-size: 1.35rem; color: var(--navy-900); line-height: 1.1;">AutoCare VSMS</h2>
+          <small style="color: var(--text-muted);">Vehicle Service Management System</small>
+        </div>
+      </div>
+      <div style="font-size: 0.85rem; color: var(--text-muted);">
+        Plot 24, Industrial Layout, Bengaluru<br>
+        Phone: +91 80 4123 7890 &bull; support@autocare-vsms.local
+      </div>
+    </div>
+
+    <div style="text-align: right;">
+      <div style="font-size: 1.4rem; font-weight: 800; color: var(--navy-900);">SERVICE INVOICE</div>
+      <div style="font-size: 0.9rem; margin-top: 0.25rem;">
+        <strong>Bill No:</strong> #INV-{{ "%04d"|format(bill.id) }}<br>
+        <strong>Service Booking ID:</strong> #{{ bill.booking_id }}<br>
+        <strong>Bill Generation Date:</strong> {{ bill.generated_at }}
+      </div>
+    </div>
+  </div>
+
+  <div class="meta-grid" style="margin-bottom: 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--border);">
+    <div class="meta-item">
+      <small>Customer Details</small>
+      <strong>{{ bill.customer_name }}</strong>
+      <div style="font-size: 0.85rem; color: var(--text-muted);">
+        {{ bill.customer_phone }}<br>
+        {{ bill.customer_email }}<br>
+        {{ bill.customer_address or 'Address not provided' }}
+      </div>
+    </div>
+
+    <div class="meta-item">
+      <small>Vehicle Details</small>
+      <strong>{{ bill.registration_number }}</strong>
+      <div style="font-size: 0.85rem; color: var(--text-muted);">
+        Model: {{ bill.brand }} {{ bill.model }}<br>
+        Type: {{ bill.vehicle_type }}{% if bill.vehicle_year %} ({{ bill.vehicle_year }}){% endif %}
+      </div>
+    </div>
+
+    <div class="meta-item">
+      <small>Service &amp; Mechanic Details</small>
+      <strong>{{ bill.service_type }}</strong>
+      <div style="font-size: 0.85rem; color: var(--text-muted);">
+        Mechanic: {{ bill.mechanic_name or 'Service Team' }}<br>
+        {% if bill.mechanic_specialization %}
+          Specialization: {{ bill.mechanic_specialization }}<br>
+        {% endif %}
+        {% if bill.mechanic_phone %}
+          Contact: {{ bill.mechanic_phone }}
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <table class="data-table" style="margin-bottom: 1.25rem;">
+    <thead>
+      <tr>
+        <th>Charge Description</th>
+        <th style="text-align: right;">Amount (INR)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>
+          <strong>Labour Charges</strong><br>
+          <small style="color: var(--text-muted);">Technician diagnostics, inspection &amp; workmanship for {{ bill.service_type }}</small>
+        </td>
+        <td style="text-align: right; font-weight: 600;">Rs. {{ "%.2f"|format(bill.labour_charges) }}</td>
+      </tr>
+      <tr>
+        <td>
+          <strong>Additional Service Charges</strong><br>
+          <small style="color: var(--text-muted);">Consumables, lubricants, parts, and miscellaneous workshop fees</small>
+        </td>
+        <td style="text-align: right; font-weight: 600;">Rs. {{ "%.2f"|format(bill.additional_charges) }}</td>
+      </tr>
+      <tr class="invoice-total-row">
+        <td>Total Payable Amount</td>
+        <td style="text-align: right;">Rs. {{ "%.2f"|format(bill.total_amount) }}</td>
+      </tr>
+    </tbody>
+  </table>
+
+  {% if bill.bill_notes %}
+    <div style="background: #f8fafc; border-left: 4px solid var(--orange-500); padding: 0.85rem 1rem; border-radius: 4px; font-size: 0.88rem; margin-bottom: 1.25rem;">
+      <strong>Service &amp; Billing Notes:</strong> {{ bill.bill_notes }}
+    </div>
+  {% endif %}
+
+  <div style="display: flex; justify-content: space-between; align-items: flex-end; font-size: 0.82rem; color: var(--text-muted); padding-top: 1rem; border-top: 1px dashed var(--border);">
+    <div>
+      Thank you for servicing your vehicle with AutoCare VSMS.<br>
+      This is a computer-generated invoice. Use "Print / Save as PDF" for a PDF copy.
+    </div>
+    <div style="text-align: right;">
+      <strong>Authorized Signatory</strong><br>
+      AutoCare Service Desk
+    </div>
+  </div>
+</div>
+{% endblock %}

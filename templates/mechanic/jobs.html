@@ -1,0 +1,109 @@
+{% extends "dashboard_base.html" %}
+{% from "_macros.html" import status_badge, workflow_stepper %}
+{% block title %}Assigned Jobs | AutoCare VSMS{% endblock %}
+{% block page_title %}Assigned Service Jobs{% endblock %}
+
+{% block content %}
+<div class="panel">
+  <div class="panel-header">
+    <h2 class="panel-title">Active Jobs Assigned to {{ current_user.full_name }} ({{ jobs|length }})</h2>
+    <a href="{{ url_for('mechanic.completed') }}" class="btn btn-outline btn-sm">View Completed Jobs</a>
+  </div>
+  <div class="panel-body">
+    {% if jobs %}
+      {% for j in jobs %}
+        <div class="job-card">
+          <div class="job-card-header">
+            <div>
+              <h3 style="font-size: 1.05rem; color: var(--navy-900);">
+                Job #{{ j.id }} &mdash; {{ j.brand }} {{ j.model }} ({{ j.registration_number }})
+              </h3>
+              <div style="font-size: 0.85rem; color: var(--text-muted);">
+                Assigned on {{ j.assigned_at }} &bull; Preferred Date: {{ j.preferred_date }}
+              </div>
+            </div>
+            {{ status_badge(j.status) }}
+          </div>
+
+          {{ workflow_stepper(j.status, workflow_stages) }}
+
+          <div class="meta-grid">
+            <div class="meta-item">
+              <small>Customer Details</small>
+              <strong>{{ j.customer_name }}</strong>
+              <div style="font-size: 0.83rem; color: var(--text-muted);">
+                Phone: {{ j.customer_phone }}<br>
+                {{ j.customer_address or 'Address not listed' }}
+              </div>
+            </div>
+            <div class="meta-item">
+              <small>Vehicle Details</small>
+              <strong>{{ j.registration_number }}</strong>
+              <div style="font-size: 0.83rem; color: var(--text-muted);">
+                {{ j.brand }} {{ j.model }} &bull; {{ j.vehicle_type }}{% if j.vehicle_year %} ({{ j.vehicle_year }}){% endif %}
+              </div>
+            </div>
+            <div class="meta-item">
+              <small>Service Requirement</small>
+              <strong>{{ j.service_type }}</strong>
+              <div style="font-size: 0.83rem; color: var(--text-muted);">
+                {{ j.issue_description or 'Standard service inspection.' }}
+              </div>
+            </div>
+          </div>
+
+          {% if j.assignment_notes %}
+            <div style="background: var(--info-bg); color: var(--info); padding: 0.65rem 0.9rem; border-radius: 6px; font-size: 0.86rem; margin-bottom: 0.85rem;">
+              <strong>Admin Assignment Instructions:</strong> {{ j.assignment_notes }}
+            </div>
+          {% endif %}
+
+          <form method="POST" action="{{ url_for('mechanic.update_job', booking_id=j.id) }}" style="background: #f8fafc; padding: 1rem; border-radius: 8px; margin-bottom: 0.85rem;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="grid-2" style="align-items: start;">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label">Update Service Status *</label>
+                <select name="status" class="form-control" required>
+                  <option value="In Progress" {% if j.status == 'In Progress' %}selected{% endif %}>In Progress (Save Repair Note / Start Work)</option>
+                  <option value="Completed">Completed (Mark Service Done)</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label">Repair &amp; Diagnostic Notes *</label>
+                <textarea name="repair_notes" class="form-control" rows="2" placeholder="Describe inspection findings, parts serviced, and final checks..." required></textarea>
+              </div>
+            </div>
+            <div style="margin-top: 0.75rem; display: flex; justify-content: flex-end; gap: 0.5rem;">
+              <button type="submit" class="btn btn-primary btn-sm">Update Status &amp; Save Notes</button>
+            </div>
+          </form>
+
+          {% set updates = updates_by_booking.get(j.id, []) %}
+          {% if updates %}
+            <details open>
+              <summary style="cursor: pointer; font-weight: 600; font-size: 0.86rem; color: var(--blue-600);">
+                Job Activity &amp; Repair Log ({{ updates|length }})
+              </summary>
+              <div class="timeline-list">
+                {% for u in updates %}
+                  <div class="timeline-entry">
+                    <div>
+                      <strong>{{ u.status }}</strong>
+                      <span class="time">&bull; {{ u.updated_at }} ({{ u.updated_by_name }})</span>
+                    </div>
+                    {% if u.repair_notes %}
+                      <div style="color: var(--text-muted);">{{ u.repair_notes }}</div>
+                    {% endif %}
+                  </div>
+                {% endfor %}
+              </div>
+            </details>
+          {% endif %}
+        </div>
+      {% endfor %}
+    {% else %}
+      <p style="color: var(--text-muted);">You have no pending or in-progress jobs assigned right now.</p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

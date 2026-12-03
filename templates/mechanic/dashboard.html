@@ -1,0 +1,148 @@
+{% extends "dashboard_base.html" %}
+{% from "_macros.html" import status_badge %}
+{% block title %}Mechanic Dashboard | AutoCare VSMS{% endblock %}
+{% block page_title %}Mechanic Workshop Dashboard{% endblock %}
+
+{% block content %}
+<div class="stats-grid">
+  <div class="stat-card">
+    <div class="stat-label">Newly Assigned Jobs</div>
+    <div class="stat-value">{{ summary.assigned }}</div>
+    <div class="stat-hint"><a href="{{ url_for('mechanic.jobs') }}">View assigned queue &rarr;</a></div>
+  </div>
+  <div class="stat-card accent">
+    <div class="stat-label">Jobs In Progress</div>
+    <div class="stat-value">{{ summary.in_progress }}</div>
+    <div class="stat-hint">Currently under repair</div>
+  </div>
+  <div class="stat-card success">
+    <div class="stat-label">Completed Jobs</div>
+    <div class="stat-value">{{ summary.completed }}</div>
+    <div class="stat-hint"><a href="{{ url_for('mechanic.completed') }}">View history &rarr;</a></div>
+  </div>
+  <div class="stat-card accent">
+    <div class="stat-label">Customer Rating</div>
+    <div class="stat-value">
+      {% if summary.rating_count > 0 %}{{ summary.avg_rating }}/5{% else %}New{% endif %}
+    </div>
+    <div class="stat-hint">{{ summary.rating_count }} review(s)</div>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-header">
+    <h2 class="panel-title">My Skills &amp; Experience Profile</h2>
+    <span class="status-badge status-completed">{{ mechanic.availability_status }}</span>
+  </div>
+  <div class="panel-body">
+    <div class="meta-grid" style="margin-bottom:0;">
+      <div class="meta-item">
+        <small>Specialization</small>
+        <strong>{{ mechanic.specialization }}</strong>
+      </div>
+      <div class="meta-item">
+        <small>Experience</small>
+        <strong>{{ mechanic.experience_years }} Years</strong>
+      </div>
+      <div class="meta-item">
+        <small>Vehicle Categories Handled</small>
+        <strong>{{ categories_handled|join(', ') or 'All Categories' }}</strong>
+      </div>
+      <div class="meta-item">
+        <small>Skills</small>
+        <div>
+          {% for sk in (mechanic.skills or '').split(',') if sk.strip() %}
+            <span class="skill-chip">{{ sk.strip() }}</span>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-header">
+    <h2 class="panel-title">Active Assigned Service Jobs</h2>
+    <a href="{{ url_for('mechanic.jobs') }}" class="btn btn-primary btn-sm">Open Job Workbench</a>
+  </div>
+  <div class="panel-body">
+    {% if active_jobs %}
+      <div class="table-responsive">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Booking #</th>
+              <th>Vehicle</th>
+              <th>Customer</th>
+              <th>Service Requirement</th>
+              <th>Preferred Date</th>
+              <th>Status</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for j in active_jobs %}
+              <tr>
+                <td><strong>#{{ j.id }}</strong></td>
+                <td>
+                  <strong>{{ j.registration_number }}</strong><br>
+                  <small style="color: var(--text-muted);">{{ j.brand }} {{ j.model }} ({{ j.vehicle_type }})</small>
+                </td>
+                <td>
+                  {{ j.customer_name }}<br>
+                  <small style="color: var(--text-muted);">{{ j.customer_phone }}</small>
+                </td>
+                <td>
+                  <strong>{{ j.service_type }}</strong><br>
+                  <small style="color: var(--text-muted);">{{ j.issue_description or 'No additional issue notes.' }}</small>
+                </td>
+                <td>{{ j.preferred_date }}</td>
+                <td>{{ status_badge(j.status) }}</td>
+                <td>
+                  <a href="{{ url_for('mechanic.jobs') }}" class="btn btn-accent btn-sm">Update</a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p style="color: var(--text-muted);">No active service jobs assigned to you at the moment.</p>
+    {% endif %}
+  </div>
+</div>
+
+{% if recent_feedback %}
+  <div class="panel">
+    <div class="panel-header">
+      <h2 class="panel-title">Recent Customer Ratings on Your Jobs</h2>
+    </div>
+    <div class="panel-body" style="padding:0;">
+      <div class="table-responsive">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Booking #</th>
+              <th>Customer</th>
+              <th>Vehicle</th>
+              <th>Rating</th>
+              <th>Comments</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for fb in recent_feedback %}
+              <tr>
+                <td><strong>#{{ fb.booking_id }}</strong></td>
+                <td>{{ fb.customer_name }}</td>
+                <td>{{ fb.registration_number }}</td>
+                <td><span class="star-rating">&#9733; {{ fb.overall_rating }}/5</span></td>
+                <td>{{ fb.comments or '—' }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Login | Vehicle Service Management System{% endblock %}
+
+{% block body %}
+<main class="auth-page">
+  <div class="auth-card">
+    <div class="auth-header">
+      <img src="{{ url_for('static', filename='images/autocare-logo.png') }}" alt="AUTOCARE Logo" class="brand-logo-img">
+      <h1>Vehicle Service Management System</h1>
+      <p>Sign in with your email and password — the system routes you automatically to your Customer, Admin, or Mechanic dashboard.</p>
+    </div>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="flash-stack">
+          {% for category, message in messages %}
+            <div class="alert alert-{{ category }}">
+              <span>{{ message }}</span>
+              <button type="button" class="alert-close" aria-label="Close">&times;</button>
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+
+    <form method="POST" action="{{ url_for('main.login', next=request.args.get('next', '')) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-group">
+        <label class="form-label" for="loginEmail">Email Address</label>
+        <input
+          type="email"
+          id="loginEmail"
+          name="email"
+          class="form-control"
+          placeholder="you@example.com"
+          value="{{ email or '' }}"
+          required
+          autocomplete="email"
+        >
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="loginPassword">Password</label>
+        <div class="password-wrapper">
+          <input
+            type="password"
+            id="loginPassword"
+            name="password"
+            class="form-control"
+            placeholder="Enter your password"
+            required
+            autocomplete="current-password"
+          >
+          <button type="button" class="toggle-password" data-target="loginPassword">Show</button>
+        </div>
+      </div>
+
+      <div class="auth-links-row">
+        <a href="{{ url_for('main.verify_otp') }}">Verify Registration OTP</a>
+        <a href="{{ url_for('main.forgot_password') }}">Forgot password?</a>
+      </div>
+
+      <button type="submit" class="btn btn-primary" style="width: 100%;">Login to Dashboard</button>
+    </form>
+
+    <div class="auth-footer">
+      New vehicle owner? <a href="{{ url_for('main.register') }}"><strong>Create a Customer Account</strong></a>
+    </div>
+  </div>
+</main>
+{% endblock %}

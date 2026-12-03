@@ -1,0 +1,253 @@
+{% extends "dashboard_base.html" %}
+{% from "_macros.html" import status_badge, workflow_stepper %}
+{% block title %}Manage Service Bookings | AutoCare VSMS{% endblock %}
+{% block page_title %}Service Bookings &amp; Workflow Control{% endblock %}
+
+{% block content %}
+<div class="filter-pills">
+  <a href="{{ url_for('admin.bookings') }}" class="filter-pill {% if not status_filter %}active{% endif %}">All Bookings</a>
+  {% for st in all_statuses %}
+    <a href="{{ url_for('admin.bookings', status=st) }}" class="filter-pill {% if status_filter == st %}active{% endif %}">{{ st }}</a>
+  {% endfor %}
+</div>
+
+{% if bookings %}
+  {% for b in bookings %}
+    <div class="job-card">
+      <div class="job-card-header">
+        <div>
+          <h3 style="font-size: 1.05rem; color: var(--navy-900);">
+            Booking #{{ b.id }} &mdash; {{ b.brand }} {{ b.model }} ({{ b.registration_number }})
+          </h3>
+          <div style="font-size: 0.85rem; color: var(--text-muted);">
+            Customer: <strong>{{ b.customer_name }}</strong> ({{ b.customer_phone }}) &bull; Created: {{ b.created_at }}
+          </div>
+        </div>
+        <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
+          {{ status_badge(b.status) }}
+          {% if b.bill_id %}
+            <a href="{{ url_for('main.view_bill', bill_id=b.bill_id) }}" class="btn btn-navy btn-sm">View Bill (Rs. {{ "%.2f"|format(b.bill_amount) }})</a>
+          {% endif %}
+        </div>
+      </div>
+
+      {{ workflow_stepper(b.status, workflow_stages) }}
+
+      <div class="meta-grid">
+        <div class="meta-item">
+          <small>Selected Services</small>
+          <strong>{{ b.service_type }}</strong>
+        </div>
+        <div class="meta-item">
+          <small>Preferred Date</small>
+          <strong>{{ b.preferred_date }}</strong>
+        </div>
+        <div class="meta-item">
+          <small>Vehicle Category &amp; Fuel</small>
+          <strong>{{ b.category_display or b.vehicle_type }}</strong>
+          <div style="font-size:0.8rem; color:var(--text-muted);">Fuel: {{ b.fuel_type or 'Petrol' }}</div>
+        </div>
+        <div class="meta-item">
+          <small>Assigned Mechanic</small>
+          {% if b.mechanic_name %}
+            <strong>{{ b.mechanic_name }}</strong>
+            <div style="font-size: 0.82rem; color: var(--text-muted);">{{ b.mechanic_specialization }}</div>
+          {% else %}
+            <span style="color: var(--text-muted);">Not yet assigned</span>
+            {% if b.preferred_mechanic_name %}
+              <div style="font-size:0.8rem; color:var(--blue-600);">Customer Preferred: {{ b.preferred_mechanic_name }}</div>
+            {% endif %}
+          {% endif %}
+        </div>
+      </div>
+
+      {% if b.issue_description %}
+        <div style="background: #f8fafc; padding: 0.7rem 0.9rem; border-radius: 6px; font-size: 0.88rem; margin-bottom: 0.85rem;">
+          <strong>Reported Issue:</strong> {{ b.issue_description }}
+        </div>
+      {% endif %}
+
+      <div style="padding: 0.9rem; background: #f8fafc; border-radius: 8px; margin-bottom: 0.85rem;">
+        {% if b.status == 'Booking Requested' %}
+          <div style="display:flex; flex-wrap:wrap; gap:0.7rem; align-items:center;">
+            <form method="POST" action="{{ url_for('admin.approve_booking', booking_id=b.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn btn-success btn-sm">Approve Booking</button>
+            </form>
+
+            <button type="button" class="btn btn-danger btn-sm" data-open-modal="rejectModal{{ b.id }}">Reject Booking</button>
+
+            <form method="POST" action="{{ url_for('admin.delete_booking', booking_id=b.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn btn-outline btn-sm" data-confirm="Delete booking #{{ b.id }}?">Delete</button>
+            </form>
+          </div>
+        {% elif b.status in ('Booking Approved', 'Mechanic Assigned') %}
+          {% set qualified = qualified_by_booking.get(b.id, []) %}
+          {% if qualified %}
+            <div style="margin-bottom:0.65rem; font-size:0.84rem;">
+              <strong style="color:var(--navy-900);">Recommended Qualified Mechanics (Sorted by Experience &amp; Rating):</strong>
+              <div class="mech-match-grid" style="margin-top:0.45rem;">
+                {% for qm in qualified[:3] %}
+                  <div class="mech-match-card" style="background:#ffffff;">
+                    <div>
+                      <strong>{{ qm.full_name }}</strong>
+                      <span class="status-badge {% if qm.availability_status == 'Available' %}status-completed{% else %}status-requested{% endif %}" style="font-size:0.7rem;">{{ qm.availability_status }}</span>
+                    </div>
+                    <div style="font-size:0.78rem; color:var(--text-muted);">
+                      {{ qm.experience_years }} yrs exp &bull;
+                      <span class="star-rating">&#9733; {{ qm.avg_rating if qm.rating_count > 0 else 'New' }}</span> &bull;
+                      {{ qm.completed_jobs }} done
+                    </div>
+                    <div style="font-size:0.76rem; color:var(--text-muted);">Skills: {{ qm.skills }}</div>
+                  </div>
+                {% endfor %}
+              </div>
+            </div>
+          {% else %}
+            <div class="alert alert-warning" style="margin-bottom:0.65rem;">
+              <span>No qualified mechanic with matching experience/category is currently available for this request. You may update mechanic skills under Manage Mechanics or assign manually below.</span>
+            </div>
+          {% endif %}
+
+          <form method="POST" action="{{ url_for('admin.assign_mechanic', booking_id=b.id) }}" style="display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; width: 100%;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <select name="mechanic_id" class="form-control" style="max-width: 340px;" required>
+              <option value="">-- Select Mechanic --</option>
+              {% if qualified %}
+                <optgroup label="Recommended Qualified Mechanics">
+                  {% for m in qualified %}
+                    <option value="{{ m.id }}" {% if b.assigned_mechanic_id == m.id or (not b.assigned_mechanic_id and b.preferred_mechanic_id == m.id) %}selected{% endif %}>
+                      {{ m.full_name }} ({{ m.experience_years }} yrs &bull; {{ ('★' ~ m.avg_rating) if m.rating_count > 0 else 'New' }} &bull; {{ m.availability_status }})
+                    </option>
+                  {% endfor %}
+                </optgroup>
+              {% endif %}
+              <optgroup label="All Active &amp; Verified Mechanics">
+                {% for m in mechanics %}
+                  <option value="{{ m.id }}" {% if b.assigned_mechanic_id == m.id %}selected{% endif %}>
+                    {{ m.full_name }} ({{ m.specialization }} &bull; {{ m.active_jobs }} active)
+                  </option>
+                {% endfor %}
+              </optgroup>
+            </select>
+            <input type="text" name="notes" class="form-control" style="max-width: 260px;" placeholder="Assignment instructions (optional)" value="{{ b.assignment_notes or '' }}">
+            <button type="submit" class="btn btn-primary btn-sm">
+              {{ 'Reassign Mechanic' if b.status == 'Mechanic Assigned' else 'Assign Mechanic' }}
+            </button>
+          </form>
+        {% elif b.status == 'Completed' %}
+          <button type="button" class="btn btn-accent btn-sm" data-open-modal="billModal{{ b.id }}">
+            Generate Service Bill
+          </button>
+        {% elif b.status == 'Booking Rejected' %}
+          <div style="display:flex; gap:0.75rem; align-items:center;">
+            <span style="font-size: 0.86rem; color: var(--danger);">Rejected: {{ b.rejection_reason }}</span>
+            <form method="POST" action="{{ url_for('admin.delete_booking', booking_id=b.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn btn-outline btn-sm" data-confirm="Delete rejected booking #{{ b.id }}?">Delete Record</button>
+            </form>
+          </div>
+        {% elif b.status == 'In Progress' %}
+          <span style="font-size: 0.86rem; color: var(--orange-600); font-weight: 600;">
+            Mechanic {{ b.mechanic_name }} is currently servicing this vehicle.
+          </span>
+        {% elif b.status == 'Bill Generated' %}
+          <a href="{{ url_for('main.view_bill', bill_id=b.bill_id) }}" class="btn btn-navy btn-sm">Open Invoice #{{ b.bill_id }}</a>
+        {% endif %}
+      </div>
+
+      {% set updates = updates_by_booking.get(b.id, []) %}
+      {% if updates %}
+        <details>
+          <summary style="cursor: pointer; font-weight: 600; font-size: 0.86rem; color: var(--blue-600);">
+            Service Progress Timeline ({{ updates|length }} updates)
+          </summary>
+          <div class="timeline-list">
+            {% for u in updates %}
+              <div class="timeline-entry">
+                <div>
+                  <strong>{{ u.status }}</strong>
+                  <span class="time">&bull; {{ u.updated_at }} &bull; {{ u.updated_by_name }} ({{ u.updated_by_role }})</span>
+                </div>
+                {% if u.repair_notes %}
+                  <div style="color: var(--text-muted);">{{ u.repair_notes }}</div>
+                {% endif %}
+              </div>
+            {% endfor %}
+          </div>
+        </details>
+      {% endif %}
+    </div>
+
+    {% if b.status == 'Booking Requested' %}
+      <div class="modal-backdrop" id="rejectModal{{ b.id }}">
+        <div class="modal-box">
+          <div class="modal-header">
+            <strong>Reject Booking #{{ b.id }}</strong>
+            <button type="button" class="modal-close" data-close-modal>&times;</button>
+          </div>
+          <div class="modal-body">
+            <form method="POST" action="{{ url_for('admin.reject_booking', booking_id=b.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <div class="form-group">
+                <label class="form-label">Rejection Reason</label>
+                <textarea name="rejection_reason" class="form-control" rows="3" placeholder="e.g., All service bays booked on requested date. Please select another slot."></textarea>
+              </div>
+              <div style="display: flex; justify-content: flex-end; gap: 0.6rem;">
+                <button type="button" class="btn btn-outline" data-close-modal>Cancel</button>
+                <button type="submit" class="btn btn-danger">Confirm Rejection</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    {% endif %}
+
+    {% if b.status == 'Completed' %}
+      <div class="modal-backdrop" id="billModal{{ b.id }}">
+        <div class="modal-box">
+          <div class="modal-header">
+            <strong>Generate Bill for Booking #{{ b.id }}</strong>
+            <button type="button" class="modal-close" data-close-modal>&times;</button>
+          </div>
+          <div class="modal-body">
+            <p style="font-size: 0.88rem; color: var(--text-muted); margin-bottom: 1rem;">
+              {{ b.customer_name }} &bull; {{ b.brand }} {{ b.model }} ({{ b.registration_number }}) &bull; {{ b.service_type }}
+            </p>
+            <form method="POST" action="{{ url_for('admin.generate_bill', booking_id=b.id) }}" data-bill-form="true">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <div class="form-group">
+                <label class="form-label">Labour Charges (Rs.) *</label>
+                <input type="number" step="0.01" min="0" name="labour_charges" class="form-control" placeholder="e.g., 1200.00" required>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Additional Service Charges (Rs.) *</label>
+                <input type="number" step="0.01" min="0" name="additional_charges" class="form-control" value="0.00" required>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Billing Notes / Parts Summary</label>
+                <textarea name="bill_notes" class="form-control" rows="2" placeholder="Oil, filters, spare consumables, diagnostics..."></textarea>
+              </div>
+              <div style="background: #f1f5f9; padding: 0.75rem 1rem; border-radius: 6px; margin-bottom: 1rem; display: flex; justify-content: space-between; font-weight: 700;">
+                <span>Total Amount:</span>
+                <span>Rs. <span data-bill-total>0.00</span></span>
+              </div>
+              <div style="display: flex; justify-content: flex-end; gap: 0.6rem;">
+                <button type="button" class="btn btn-outline" data-close-modal>Cancel</button>
+                <button type="submit" class="btn btn-accent">Generate Final Bill</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    {% endif %}
+  {% endfor %}
+{% else %}
+  <div class="panel">
+    <div class="panel-body" style="color: var(--text-muted);">
+      No service bookings match the selected filter.
+    </div>
+  </div>
+{% endif %}
+{% endblock %}

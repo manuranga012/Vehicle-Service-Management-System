@@ -1,0 +1,269 @@
+{% extends "dashboard_base.html" %}
+{% block title %}Manage Mechanics | AutoCare VSMS{% endblock %}
+{% block page_title %}Manage Mechanics, Skills &amp; OTP Verification{% endblock %}
+
+{% block content %}
+<div class="grid-2" style="align-items: start;">
+  <div class="panel">
+    <div class="panel-header">
+      <h2 class="panel-title">Add New Mechanic (Requires Email OTP Verification)</h2>
+    </div>
+    <div class="panel-body">
+      <form method="POST" action="{{ url_for('admin.add_mechanic') }}" enctype="multipart/form-data">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="form-group">
+          <label class="form-label">Full Name *</label>
+          <input type="text" name="full_name" class="form-control" placeholder="e.g., Suresh Babu" required minlength="2">
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label">Email Address *</label>
+            <input type="email" name="email" class="form-control" placeholder="suresh.mechanic@vsms.com" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Phone Number (10 digits) *</label>
+            <input type="tel" name="phone" class="form-control" placeholder="9845011199" inputmode="numeric" maxlength="10" pattern="[0-9]{10}" title="Enter exactly 10 digits (0-9 only)" data-phone-10="true" required>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label">Specialization</label>
+            <input type="text" name="specialization" class="form-control" placeholder="e.g., EV Systems &amp; Diagnostics">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Profile Photo (optional)</label>
+            <input type="file" name="profile_photo" class="form-control" accept=".jpg,.jpeg,.png,.webp">
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label">Experience (Years)</label>
+            <input type="number" name="experience_years" class="form-control" min="0" max="60" value="0">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Availability</label>
+            <select name="availability_status" class="form-control" required>
+              {% for av in availability_statuses %}
+                <option value="{{ av }}">{{ av }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Vehicle Categories Handled</label>
+          <div class="checkbox-grid">
+            {% for cat in categories %}
+              <label class="check-card" style="padding:0.45rem 0.6rem;">
+                <input type="checkbox" name="category_ids" value="{{ cat.id }}">
+                <span>{{ cat.display_name }}</span>
+              </label>
+            {% endfor %}
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Technical Skills</label>
+          <div class="checkbox-grid">
+            {% for sk in skill_tags %}
+              <label class="check-card" style="padding:0.45rem 0.6rem;">
+                <input type="checkbox" name="skills" value="{{ sk }}">
+                <span>{{ sk }}</span>
+              </label>
+            {% endfor %}
+          </div>
+          <input type="text" name="custom_skills" class="form-control" style="margin-top:0.5rem;" placeholder="Additional comma-separated skills (optional)">
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Workshop Bay / Address</label>
+          <input type="text" name="address" class="form-control" placeholder="Bay 4, AutoCare Service Center">
+        </div>
+        <div class="form-group">
+          <label class="form-label">Login Password *</label>
+          <div class="password-wrapper">
+            <input type="password" id="newMechPwd" name="password" class="form-control" minlength="6" required placeholder="Minimum 6 characters">
+            <button type="button" class="toggle-password" data-target="newMechPwd">Show</button>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-accent" style="width: 100%;">Create Mechanic &amp; Send OTP</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-header">
+      <h2 class="panel-title">Service Team ({{ mechanics|length }})</h2>
+    </div>
+    <div class="panel-body" style="padding: 0;">
+      <div class="table-responsive">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Mechanic</th>
+              <th>Skills &amp; Categories</th>
+              <th>Performance</th>
+              <th>Status &amp; OTP</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for m in mechanics %}
+              <tr>
+                <td>
+                  <div style="display:flex; gap:0.6rem; align-items:center;">
+                    {% if m.profile_photo %}
+                      <img src="{{ url_for('static', filename=m.profile_photo) }}" alt="{{ m.full_name }}" class="mech-avatar">
+                    {% else %}
+                      <div class="mech-avatar">{{ m.full_name[:2]|upper }}</div>
+                    {% endif %}
+                    <div>
+                      <strong>{{ m.full_name }}</strong><br>
+                      <small style="color: var(--text-muted);">{{ m.email }}<br>{{ m.phone }}</small>
+                    </div>
+                  </div>
+                </td>
+                <td>
+                  <strong>{{ m.specialization }}</strong> ({{ m.experience_years }} yrs &bull; {{ m.availability_status }})<br>
+                  <small style="color: var(--text-muted);">
+                    <strong>Categories:</strong> {{ mech_cat_names.get(m.id, [])|join(', ') or 'None' }}<br>
+                    <strong>Skills:</strong> {{ m.skills or 'General' }}
+                  </small>
+                </td>
+                <td>
+                  <strong>{{ m.completed_jobs }}</strong> completed<br>
+                  <small style="color: var(--text-muted);">{{ m.active_jobs }} active</small><br>
+                  <span class="star-rating" style="font-size:0.82rem;">
+                    &#9733; {{ (m.avg_rating ~ '/5 (' ~ m.rating_count ~ ')') if m.rating_count > 0 else 'No ratings' }}
+                  </span>
+                </td>
+                <td>
+                  {% if m.is_verified %}
+                    <span class="status-badge status-completed" style="margin-bottom:0.25rem;">OTP Verified</span>
+                  {% else %}
+                    <span class="status-badge status-requested" style="margin-bottom:0.25rem;">Pending OTP</span>
+                  {% endif %}
+                  <br>
+                  {% if m.is_active %}
+                    <span class="status-badge status-approved">Active</span>
+                  {% else %}
+                    <span class="status-badge status-rejected">Inactive</span>
+                  {% endif %}
+                </td>
+                <td>
+                  <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
+                    <button type="button" class="btn btn-outline btn-sm" data-open-modal="editMechModal{{ m.id }}">Edit</button>
+                    {% if not m.is_verified %}
+                      <form method="POST" action="{{ url_for('admin.resend_mechanic_otp', mechanic_id=m.id) }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit" class="btn btn-primary btn-sm">Resend OTP</button>
+                      </form>
+                    {% endif %}
+                    <form method="POST" action="{{ url_for('admin.toggle_mechanic_status', mechanic_id=m.id) }}">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      <button type="submit" class="btn btn-sm {% if m.is_active %}btn-danger{% else %}btn-success{% endif %}">
+                        {{ 'Deactivate' if m.is_active else 'Activate' }}
+                      </button>
+                    </form>
+                  </div>
+                </td>
+              </tr>
+            {% else %}
+              <tr>
+                <td colspan="5" style="text-align: center; color: var(--text-muted);">No mechanics added yet.</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% for m in mechanics %}
+  {% set assigned_cats = mech_cat_ids.get(m.id, []) %}
+  {% set current_skills_list = (m.skills or '').split(',') %}
+  <div class="modal-backdrop" id="editMechModal{{ m.id }}">
+    <div class="modal-box" style="width:min(620px, 100%);">
+      <div class="modal-header">
+        <strong>Edit Mechanic: {{ m.full_name }}</strong>
+        <button type="button" class="modal-close" data-close-modal>&times;</button>
+      </div>
+      <div class="modal-body">
+        <form method="POST" action="{{ url_for('admin.edit_mechanic', mechanic_id=m.id) }}" enctype="multipart/form-data">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <div class="grid-2">
+            <div class="form-group">
+              <label class="form-label">Full Name *</label>
+              <input type="text" name="full_name" class="form-control" value="{{ m.full_name }}" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Phone (10 digits) *</label>
+              <input type="tel" name="phone" class="form-control" value="{{ m.phone }}" inputmode="numeric" maxlength="10" pattern="[0-9]{10}" title="Enter exactly 10 digits (0-9 only)" data-phone-10="true" required>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="form-group">
+              <label class="form-label">Specialization *</label>
+              <input type="text" name="specialization" class="form-control" value="{{ m.specialization }}" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Update Profile Photo</label>
+              <input type="file" name="profile_photo" class="form-control" accept=".jpg,.jpeg,.png,.webp">
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="form-group">
+              <label class="form-label">Experience (Years) *</label>
+              <input type="number" name="experience_years" class="form-control" value="{{ m.experience_years }}" min="0" max="60" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Availability *</label>
+              <select name="availability_status" class="form-control" required>
+                {% for av in availability_statuses %}
+                  <option value="{{ av }}" {% if av == m.availability_status %}selected{% endif %}>{{ av }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Vehicle Categories Handled</label>
+            <div class="checkbox-grid">
+              {% for cat in categories %}
+                <label class="check-card" style="padding:0.4rem 0.6rem;">
+                  <input type="checkbox" name="category_ids" value="{{ cat.id }}" {% if cat.id in assigned_cats %}checked{% endif %}>
+                  <span>{{ cat.display_name }}</span>
+                </label>
+              {% endfor %}
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Skills</label>
+            <div class="checkbox-grid">
+              {% for sk in skill_tags %}
+                <label class="check-card" style="padding:0.4rem 0.6rem;">
+                  <input type="checkbox" name="skills" value="{{ sk }}" {% if sk in m.skills %}checked{% endif %}>
+                  <span>{{ sk }}</span>
+                </label>
+              {% endfor %}
+            </div>
+            <input type="text" name="custom_skills" class="form-control" style="margin-top:0.5rem;" placeholder="Additional comma-separated skills (optional)">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Bay / Address</label>
+            <input type="text" name="address" class="form-control" value="{{ m.address }}">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Reset Password (optional)</label>
+            <input type="password" name="new_password" class="form-control" minlength="6" placeholder="Leave blank to keep existing password">
+          </div>
+          <div style="display: flex; justify-content: flex-end; gap: 0.6rem;">
+            <button type="button" class="btn btn-outline" data-close-modal>Cancel</button>
+            <button type="submit" class="btn btn-primary">Save Mechanic</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+{% endfor %}
+{% endblock %}

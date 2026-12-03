@@ -1,0 +1,52 @@
+{% extends "dashboard_base.html" %}
+{% block title %}Registered Vehicles | AutoCare VSMS{% endblock %}
+{% block page_title %}All Registered Vehicles{% endblock %}
+
+{% block content %}
+<div class="panel">
+  <div class="panel-header">
+    <h2 class="panel-title">Customer Vehicles ({{ vehicles|length }})</h2>
+    <input type="search" class="search-input" placeholder="Search by reg. no, brand, owner..." data-table-search="#vehiclesTable">
+  </div>
+  <div class="panel-body" style="padding: 0;">
+    <div class="table-responsive">
+      <table class="data-table" id="vehiclesTable">
+        <thead>
+          <tr>
+            <th>Reg. Number</th>
+            <th>Brand &amp; Model</th>
+            <th>Category &amp; Fuel</th>
+            <th>Year</th>
+            <th>Owner</th>
+            <th>Owner Contact</th>
+            <th>Total Bookings</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for v in vehicles %}
+            <tr>
+              <td><strong>{{ v.registration_number }}</strong></td>
+              <td>{{ v.brand }} {{ v.model }}</td>
+              <td>
+                <strong>{{ v.category_display or v.vehicle_type }}</strong><br>
+                <small style="color: var(--text-muted);">Fuel: {{ v.fuel_type or 'Petrol' }}</small>
+              </td>
+              <td>{{ v.year or '—' }}</td>
+              <td><strong>{{ v.owner_name }}</strong></td>
+              <td>
+                {{ v.owner_phone }}<br>
+                <small style="color: var(--text-muted);">{{ v.owner_email }}</small>
+              </td>
+              <td>{{ v.booking_count }}</td>
+            </tr>
+          {% else %}
+            <tr>
+              <td colspan="7" style="text-align: center; color: var(--text-muted);">No vehicles registered.</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

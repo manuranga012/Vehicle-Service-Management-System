@@ -1,0 +1,121 @@
+{% extends "dashboard_base.html" %}
+{% block title %}Book Vehicle Service | AutoCare VSMS{% endblock %}
+{% block page_title %}Book Service Appointment{% endblock %}
+
+{% block content %}
+<div class="panel" style="max-width: 920px;">
+  <div class="panel-header">
+    <h2 class="panel-title">Schedule a Vehicle-Compatible Service</h2>
+    <a href="{{ url_for('customer.vehicles') }}" class="btn btn-outline btn-sm">Manage Vehicles</a>
+  </div>
+  <div class="panel-body">
+    {% if vehicles %}
+      <form method="POST" action="{{ url_for('customer.book_service') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label" for="bookVehicle">Select Vehicle *</label>
+            <select id="bookVehicle" name="vehicle_id" class="form-control" required>
+              <option value="">-- Choose your vehicle --</option>
+              {% for v in vehicles %}
+                <option value="{{ v.id }}" {% if preselected_vehicle_id == v.id %}selected{% endif %}>
+                  {{ v.registration_number }} &mdash; {{ v.brand }} {{ v.model }} ({{ v.category_display or v.vehicle_type }})
+                </option>
+              {% endfor %}
+            </select>
+            <div id="vehicleCategoryInfo" style="font-size:0.82rem; color:var(--blue-600); margin-top:0.35rem;">
+              {% for v in vehicles if v.id == preselected_vehicle_id %}
+                Detected Category: <strong>{{ v.category_display or v.vehicle_type }}</strong> &bull; Fuel: <strong>{{ v.fuel_type or 'Petrol' }}</strong>
+              {% endfor %}
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="bookDate">Preferred Appointment Date *</label>
+            <input type="date" id="bookDate" name="preferred_date" class="form-control" min="{{ min_date }}" value="{{ min_date }}" required>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Select Compatible Services * <small style="font-weight:400; color:var(--text-muted);">(Filtered automatically for the chosen vehicle category; you can select multiple)</small></label>
+          <div id="compatibleServicesContainer">
+            {% if initial_services %}
+              <div class="checkbox-grid">
+                {% for s in initial_services %}
+                  <label class="check-card">
+                    <input type="checkbox" name="service_ids" value="{{ s.id }}">
+                    <div>
+                      <strong>{{ s.name }}</strong>
+                      <div style="font-size:0.77rem; color:var(--text-muted);">
+                        {{ s.description }}<br>
+                        <span class="skill-chip">{{ s.skill_tag }}</span>
+                        Est. Rs. {{ "%.2f"|format(s.estimated_price) }}
+                      </div>
+                    </div>
+                  </label>
+                {% endfor %}
+              </div>
+            {% else %}
+              <p style="color:var(--text-muted); font-size:0.9rem;">Select a vehicle above to view compatible services.</p>
+            {% endif %}
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Qualified Mechanics Based on Experience &amp; Skills <small style="font-weight:400; color:var(--text-muted);">(Optional preference — Admin finalizes assignment)</small></label>
+          <div id="matchedMechanicsContainer">
+            {% if initial_mechanics %}
+              <div class="mech-match-grid">
+                {% for m in initial_mechanics %}
+                  <label class="mech-match-card" style="cursor:pointer;">
+                    <div style="display:flex; align-items:center; gap:0.6rem;">
+                      <input type="radio" name="preferred_mechanic_id" value="{{ m.id }}">
+                      {% if m.profile_photo %}
+                        <img src="{{ url_for('static', filename=m.profile_photo) }}" alt="{{ m.full_name }}" class="mech-avatar">
+                      {% else %}
+                        <div class="mech-avatar">{{ m.full_name[:2]|upper }}</div>
+                      {% endif %}
+                      <div>
+                        <strong style="color:var(--navy-900);">{{ m.full_name }}</strong>
+                        <div style="font-size:0.78rem; color:var(--text-muted);">
+                          {{ m.experience_years }} yrs exp &bull; {{ m.availability_status }}
+                        </div>
+                      </div>
+                    </div>
+                    <div style="font-size:0.8rem;">
+                      <span class="star-rating">
+                        &#9733; {{ (m.avg_rating ~ '/5 (' ~ m.rating_count ~ ' reviews)') if m.rating_count > 0 else 'New (No ratings yet)' }}
+                      </span> &bull;
+                      <strong>{{ m.completed_jobs }}</strong> jobs completed
+                    </div>
+                    <div style="font-size:0.78rem; color:var(--text-muted);">
+                      <strong>Skills:</strong> {{ m.skills or m.specialization }}
+                    </div>
+                  </label>
+                {% endfor %}
+              </div>
+            {% else %}
+              <div class="alert alert-warning" style="margin:0;">
+                <span>No qualified mechanic with matching experience is currently available for this vehicle category. You may still submit the request for Admin scheduling.</span>
+              </div>
+            {% endif %}
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="bookNotes">Issue Description / Special Requests</label>
+          <textarea id="bookNotes" name="issue_description" class="form-control" rows="3" placeholder="Describe any noise, warning lights, mileage, or specific checks needed..."></textarea>
+        </div>
+
+        <button type="submit" class="btn btn-accent">Submit Booking Request</button>
+      </form>
+    {% else %}
+      <div class="alert alert-warning">
+        <span>You need to register at least one vehicle before booking a service appointment.</span>
+      </div>
+      <a href="{{ url_for('customer.vehicles') }}" class="btn btn-primary">Add a Vehicle First</a>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,38 @@
+{% extends "dashboard_base.html" %}
+{% block title %}My Profile | AutoCare VSMS{% endblock %}
+{% block page_title %}Customer Profile{% endblock %}
+
+{% block content %}
+<div class="panel" style="max-width: 640px;">
+  <div class="panel-header">
+    <h2 class="panel-title">Profile Information</h2>
+    <a href="{{ url_for('main.change_password') }}" class="btn btn-outline btn-sm">Change Password</a>
+  </div>
+  <div class="panel-body">
+    <form method="POST" action="{{ url_for('customer.profile') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-group">
+        <label class="form-label" for="profName">Full Name *</label>
+        <input type="text" id="profName" name="full_name" class="form-control" value="{{ user.full_name }}" required minlength="2">
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="profEmail">Email Address</label>
+        <input type="email" id="profEmail" class="form-control" value="{{ user.email }}" readonly>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="profPhone">Phone Number (10 digits) *</label>
+        <input type="tel" id="profPhone" name="phone" class="form-control" value="{{ user.phone }}" inputmode="numeric" maxlength="10" pattern="[0-9]{10}" title="Enter exactly 10 digits (0-9 only)" data-phone-10="true" required>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="profAddress">Address</label>
+        <textarea id="profAddress" name="address" class="form-control" rows="3">{{ user.address }}</textarea>
+      </div>
+
+      <button type="submit" class="btn btn-primary">Save Profile Changes</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

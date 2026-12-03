@@ -1,0 +1,100 @@
+{% extends "dashboard_base.html" %}
+{% block title %}Feedback &amp; Mechanic Performance | AutoCare VSMS{% endblock %}
+{% block page_title %}Customer Feedback &amp; Mechanic Ratings{% endblock %}
+
+{% block content %}
+<div class="panel">
+  <div class="panel-header">
+    <h2 class="panel-title">Mechanic Performance &amp; Average Ratings</h2>
+  </div>
+  <div class="panel-body" style="padding: 0;">
+    <div class="table-responsive">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Mechanic</th>
+            <th>Experience &amp; Skills</th>
+            <th>Completed Jobs</th>
+            <th>Overall Rating</th>
+            <th>Service Quality</th>
+            <th>Behaviour</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for mp in mechanic_performance %}
+            <tr>
+              <td>
+                <strong>{{ mp.full_name }}</strong><br>
+                <small style="color:var(--text-muted);">{{ mp.specialization }} ({{ mp.availability_status }})</small>
+              </td>
+              <td>
+                <strong>{{ mp.experience_years }} yrs</strong><br>
+                <small style="color:var(--text-muted);">{{ mp.skills }}</small>
+              </td>
+              <td><strong>{{ mp.completed_jobs }}</strong></td>
+              <td>
+                <span class="star-rating">&#9733; {{ mp.avg_overall if mp.total_reviews > 0 else 'N/A' }}</span>
+                <small style="color:var(--text-muted);">({{ mp.total_reviews }} reviews)</small>
+              </td>
+              <td>{{ mp.avg_quality if mp.total_reviews > 0 else '—' }}</td>
+              <td>{{ mp.avg_behaviour if mp.total_reviews > 0 else '—' }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-header">
+    <h2 class="panel-title">All Customer Feedback ({{ feedback_list|length }})</h2>
+    <input type="search" class="search-input" placeholder="Search feedback..." data-table-search="#feedbackTable">
+  </div>
+  <div class="panel-body" style="padding: 0;">
+    <div class="table-responsive">
+      <table class="data-table" id="feedbackTable">
+        <thead>
+          <tr>
+            <th>Booking #</th>
+            <th>Customer</th>
+            <th>Vehicle &amp; Service</th>
+            <th>Mechanic</th>
+            <th>Ratings (1–5)</th>
+            <th>Comments</th>
+            <th>Date</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in feedback_list %}
+            <tr>
+              <td><strong>#{{ f.booking_id }}</strong></td>
+              <td>
+                {{ f.customer_name }}<br>
+                <small style="color:var(--text-muted);">{{ f.customer_email }}</small>
+              </td>
+              <td>
+                <strong>{{ f.registration_number }}</strong> ({{ f.brand }} {{ f.model }})<br>
+                <small style="color:var(--text-muted);">{{ f.service_type }}</small>
+              </td>
+              <td>{{ f.mechanic_name or 'N/A' }}</td>
+              <td>
+                <span class="star-rating">&#9733; Overall: {{ f.overall_rating }}/5</span><br>
+                <small style="color:var(--text-muted);">
+                  Quality: {{ f.service_quality }} | Behaviour: {{ f.mechanic_behaviour }} | Satisfaction: {{ f.work_satisfaction }}
+                </small>
+              </td>
+              <td>{{ f.comments or '—' }}</td>
+              <td>{{ f.created_at }}</td>
+            </tr>
+          {% else %}
+            <tr>
+              <td colspan="7" style="text-align:center; color:var(--text-muted);">No feedback submitted yet.</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

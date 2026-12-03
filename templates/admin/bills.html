@@ -1,0 +1,131 @@
+{% extends "dashboard_base.html" %}
+{% block title %}Billing &amp; History | AutoCare VSMS{% endblock %}
+{% block page_title %}Billing &amp; Invoice Management{% endblock %}
+
+{% block content %}
+<div class="stats-grid">
+  <div class="stat-card accent">
+    <div class="stat-label">Completed Jobs Ready for Billing</div>
+    <div class="stat-value">{{ ready_for_billing|length }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Total Invoices Generated</div>
+    <div class="stat-value">{{ bills|length }}</div>
+  </div>
+  <div class="stat-card success">
+    <div class="stat-label">Total Revenue Billed</div>
+    <div class="stat-value">Rs. {{ "%.2f"|format(total_revenue) }}</div>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-header">
+    <h2 class="panel-title">Completed Services Awaiting Bill Generation</h2>
+  </div>
+  <div class="panel-body">
+    {% if ready_for_billing %}
+      {% for job in ready_for_billing %}
+        <div class="job-card">
+          <div class="job-card-header">
+            <div>
+              <strong>Booking #{{ job.id }} &mdash; {{ job.brand }} {{ job.model }} ({{ job.registration_number }})</strong>
+              <div style="font-size: 0.85rem; color: var(--text-muted);">
+                Customer: {{ job.customer_name }} &bull; Service: {{ job.service_type }} &bull; Mechanic: {{ job.mechanic_name or 'N/A' }}
+              </div>
+              {% if job.latest_note %}
+                <div style="font-size: 0.84rem; color: var(--success); margin-top: 0.3rem;">
+                  Mechanic Completion Note: {{ job.latest_note }}
+                </div>
+              {% endif %}
+            </div>
+          </div>
+
+          <form method="POST" action="{{ url_for('admin.generate_bill', booking_id=job.id) }}" data-bill-form="true">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="meta-grid">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label">Labour Charges (Rs.) *</label>
+                <input type="number" step="0.01" min="0" name="labour_charges" class="form-control" placeholder="1200.00" required>
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label">Additional Service Charges (Rs.) *</label>
+                <input type="number" step="0.01" min="0" name="additional_charges" class="form-control" value="0.00" required>
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label">Billing Remarks</label>
+                <input type="text" name="bill_notes" class="form-control" placeholder="Parts / consumables summary">
+              </div>
+              <div style="display: flex; flex-direction: column; justify-content: flex-end; gap: 0.35rem;">
+                <div style="font-size: 0.88rem; font-weight: 700; color: var(--navy-900);">
+                  Total: Rs. <span data-bill-total>0.00</span>
+                </div>
+                <button type="submit" class="btn btn-accent btn-sm">Generate Bill</button>
+              </div>
+            </div>
+          </form>
+        </div>
+      {% endfor %}
+    {% else %}
+      <p style="color: var(--text-muted);">All completed services currently have bills generated.</p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-header">
+    <h2 class="panel-title">Billing History ({{ bills|length }})</h2>
+    <input type="search" class="search-input" placeholder="Search invoices..." data-table-search="#billsTable">
+  </div>
+  <div class="panel-body" style="padding: 0;">
+    <div class="table-responsive">
+      <table class="data-table" id="billsTable">
+        <thead>
+          <tr>
+            <th>Bill #</th>
+            <th>Booking #</th>
+            <th>Customer</th>
+            <th>Vehicle</th>
+            <th>Service &amp; Mechanic</th>
+            <th>Labour</th>
+            <th>Additional</th>
+            <th>Total</th>
+            <th>Date</th>
+            <th>Invoice</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for bi in bills %}
+            <tr>
+              <td><strong>#INV-{{ "%04d"|format(bi.id) }}</strong></td>
+              <td>#{{ bi.booking_id }}</td>
+              <td>
+                {{ bi.customer_name }}<br>
+                <small style="color: var(--text-muted);">{{ bi.customer_phone }}</small>
+              </td>
+              <td>
+                <strong>{{ bi.registration_number }}</strong><br>
+                <small style="color: var(--text-muted);">{{ bi.brand }} {{ bi.model }}</small>
+              </td>
+              <td>
+                {{ bi.service_type }}<br>
+                <small style="color: var(--text-muted);">{{ bi.mechanic_name or 'N/A' }}</small>
+              </td>
+              <td>Rs. {{ "%.2f"|format(bi.labour_charges) }}</td>
+              <td>Rs. {{ "%.2f"|format(bi.additional_charges) }}</td>
+              <td><strong>Rs. {{ "%.2f"|format(bi.total_amount) }}</strong></td>
+              <td>{{ bi.generated_at }}</td>
+              <td>
+                <a href="{{ url_for('main.view_bill', bill_id=bi.id) }}" class="btn btn-navy btn-sm">View / Print</a>
+              </td>
+            </tr>
+          {% else %}
+            <tr>
+              <td colspan="10" style="text-align: center; color: var(--text-muted);">No bills generated yet.</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

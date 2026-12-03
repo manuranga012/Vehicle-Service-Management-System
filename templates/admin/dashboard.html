@@ -1,0 +1,160 @@
+{% extends "dashboard_base.html" %}
+{% from "_macros.html" import status_badge %}
+{% block title %}Admin Dashboard | AutoCare VSMS{% endblock %}
+{% block page_title %}Administrator Dashboard{% endblock %}
+
+{% block content %}
+<div class="stats-grid">
+  <div class="stat-card">
+    <div class="stat-label">Registered Customers</div>
+    <div class="stat-value">{{ summary.customers }}</div>
+    <div class="stat-hint">
+      {{ summary.unverified_customers }} pending OTP &bull;
+      <a href="{{ url_for('admin.customers') }}">Manage &rarr;</a>
+    </div>
+  </div>
+  <div class="stat-card navy">
+    <div class="stat-label">Registered Vehicles</div>
+    <div class="stat-value">{{ summary.vehicles }}</div>
+    <div class="stat-hint"><a href="{{ url_for('admin.vehicles') }}">View vehicles &rarr;</a></div>
+  </div>
+  <div class="stat-card accent">
+    <div class="stat-label">Pending Requests</div>
+    <div class="stat-value">{{ summary.pending_requests }}</div>
+    <div class="stat-hint"><a href="{{ url_for('admin.bookings', status='Booking Requested') }}">Review requests &rarr;</a></div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Ongoing Services</div>
+    <div class="stat-value">{{ summary.active_services }}</div>
+    <div class="stat-hint"><a href="{{ url_for('admin.bookings') }}">Monitor progress &rarr;</a></div>
+  </div>
+  <div class="stat-card success">
+    <div class="stat-label">Completed Services</div>
+    <div class="stat-value">{{ summary.completed_services }}</div>
+    <div class="stat-hint">{{ summary.awaiting_bill }} awaiting billing</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Verified Mechanics</div>
+    <div class="stat-value">{{ summary.mechanics }}</div>
+    <div class="stat-hint">
+      {{ summary.unverified_mechanics }} pending OTP &bull;
+      <a href="{{ url_for('admin.mechanics') }}">Manage &rarr;</a>
+    </div>
+  </div>
+  <div class="stat-card accent">
+    <div class="stat-label">Customer Rating</div>
+    <div class="stat-value">
+      {% if summary.feedback_count > 0 %}{{ summary.avg_rating }}/5{% else %}N/A{% endif %}
+    </div>
+    <div class="stat-hint">
+      {{ summary.feedback_count }} reviews &bull;
+      <a href="{{ url_for('admin.feedback') }}">View feedback &rarr;</a>
+    </div>
+  </div>
+  <div class="stat-card navy">
+    <div class="stat-label">Total Billed Revenue</div>
+    <div class="stat-value">Rs. {{ "%.2f"|format(summary.revenue) }}</div>
+    <div class="stat-hint"><a href="{{ url_for('admin.bills') }}">Billing history &rarr;</a></div>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-header">
+    <h2 class="panel-title">Recent Service Bookings</h2>
+    <div class="toolbar">
+      <a href="{{ url_for('admin.mechanics') }}" class="btn btn-navy btn-sm">Manage Mechanics</a>
+      <a href="{{ url_for('admin.services') }}" class="btn btn-outline btn-sm">Service Catalogue ({{ summary.active_services_catalogue }})</a>
+      <a href="{{ url_for('admin.categories') }}" class="btn btn-outline btn-sm">Vehicle Categories</a>
+      <a href="{{ url_for('admin.bookings') }}" class="btn btn-primary btn-sm">Manage All Bookings</a>
+      <a href="{{ url_for('admin.bills') }}" class="btn btn-accent btn-sm">Generate Bills ({{ summary.awaiting_bill }})</a>
+    </div>
+  </div>
+  <div class="panel-body" style="padding: 0;">
+    <div class="table-responsive">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Customer</th>
+            <th>Vehicle &amp; Category</th>
+            <th>Service Type</th>
+            <th>Preferred Date</th>
+            <th>Mechanic</th>
+            <th>Status</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for b in recent_bookings %}
+            <tr>
+              <td><strong>#{{ b.id }}</strong></td>
+              <td>
+                {{ b.customer_name }}<br>
+                <small style="color: var(--text-muted);">{{ b.customer_phone }}</small>
+              </td>
+              <td>
+                <strong>{{ b.registration_number }}</strong><br>
+                <small style="color: var(--text-muted);">{{ b.brand }} {{ b.model }} ({{ b.vehicle_type }})</small>
+              </td>
+              <td>{{ b.service_type }}</td>
+              <td>{{ b.preferred_date }}</td>
+              <td>{{ b.mechanic_name or 'Unassigned' }}</td>
+              <td>{{ status_badge(b.status) }}</td>
+              <td>
+                {% if b.bill_id %}
+                  <a href="{{ url_for('main.view_bill', bill_id=b.bill_id) }}" class="btn btn-navy btn-sm">View Bill</a>
+                {% else %}
+                  <a href="{{ url_for('admin.bookings') }}" class="btn btn-outline btn-sm">Open</a>
+                {% endif %}
+              </td>
+            </tr>
+          {% else %}
+            <tr>
+              <td colspan="8" style="text-align: center; color: var(--text-muted);">No bookings recorded yet.</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-header">
+    <h2 class="panel-title">Recent Customer Feedback &amp; Ratings</h2>
+    <a href="{{ url_for('admin.feedback') }}" class="btn btn-outline btn-sm">View All Feedback &amp; Mechanic Ratings &rarr;</a>
+  </div>
+  <div class="panel-body" style="padding: 0;">
+    <div class="table-responsive">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Booking #</th>
+            <th>Customer</th>
+            <th>Vehicle</th>
+            <th>Mechanic</th>
+            <th>Overall Rating</th>
+            <th>Comments</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in recent_feedback %}
+            <tr>
+              <td><strong>#{{ f.booking_id }}</strong></td>
+              <td>{{ f.customer_name }}</td>
+              <td>{{ f.registration_number }}</td>
+              <td>{{ f.mechanic_name or 'N/A' }}</td>
+              <td><span class="star-rating">&#9733; {{ f.overall_rating }}/5</span></td>
+              <td>{{ f.comments or '—' }}</td>
+            </tr>
+          {% else %}
+            <tr>
+              <td colspan="6" style="text-align: center; color: var(--text-muted);">No customer feedback submitted yet.</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

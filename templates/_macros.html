@@ -1,0 +1,35 @@
+{% macro status_badge(status) -%}
+  {%- set cls_map = {
+    'Booking Requested': 'status-requested',
+    'Booking Approved': 'status-approved',
+    'Mechanic Assigned': 'status-assigned',
+    'In Progress': 'status-in-progress',
+    'Completed': 'status-completed',
+    'Bill Generated': 'status-bill-generated',
+    'Booking Rejected': 'status-rejected'
+  } -%}
+  <span class="status-badge {{ cls_map.get(status, 'status-requested') }}">{{ status }}</span>
+{%- endmacro %}
+
+{% macro workflow_stepper(current_status, stages) -%}
+  {% if current_status == 'Booking Rejected' %}
+    <div class="alert alert-danger" style="margin: 0.75rem 0;">
+      <span><strong>Request Rejected:</strong> This service booking was not approved.</span>
+    </div>
+  {% else %}
+    {% set ns = namespace(found=false) %}
+    <div class="workflow-stepper" aria-label="Service Workflow Progress">
+      {% for stage in stages %}
+        {% if stage == current_status %}
+          {% set step_cls = 'done' if stage == 'Bill Generated' else 'current' %}
+          {% set ns.found = true %}
+        {% elif not ns.found %}
+          {% set step_cls = 'done' %}
+        {% else %}
+          {% set step_cls = '' %}
+        {% endif %}
+        <div class="workflow-step {{ step_cls }}">{{ loop.index }}. {{ stage }}</div>
+      {% endfor %}
+    </div>
+  {% endif %}
+{%- endmacro %}

@@ -1,0 +1,87 @@
+{% extends "dashboard_base.html" %}
+{% block title %}Vehicle Categories | AutoCare VSMS{% endblock %}
+{% block page_title %}Vehicle Category &amp; Subcategory Management{% endblock %}
+
+{% block content %}
+<div class="grid-2" style="align-items: start;">
+  <div class="panel">
+    <div class="panel-header">
+      <h2 class="panel-title">Add Vehicle Category</h2>
+    </div>
+    <div class="panel-body">
+      <form method="POST" action="{{ url_for('admin.add_category') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="form-group">
+          <label class="form-label">Base Vehicle Type *</label>
+          <select name="vehicle_type" class="form-control" required>
+            {% for vt in vehicle_types %}
+              <option value="{{ vt }}">{{ vt }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Subcategory Name *</label>
+          <input type="text" name="subcategory" class="form-control" placeholder="e.g., Commercial EV / Heavy Bike" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Display Label (optional)</label>
+          <input type="text" name="display_name" class="form-control" placeholder="Defaults to Vehicle Type - Subcategory">
+        </div>
+        <div class="form-group">
+          <label class="form-label">Description</label>
+          <textarea name="description" class="form-control" rows="2"></textarea>
+        </div>
+        <button type="submit" class="btn btn-accent" style="width:100%;">Add Category</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-header">
+      <h2 class="panel-title">Configured Categories ({{ categories|length }})</h2>
+    </div>
+    <div class="panel-body" style="padding: 0;">
+      <div class="table-responsive">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Display Name</th>
+              <th>Type &amp; Subcategory</th>
+              <th>Vehicles / Services</th>
+              <th>Status</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for c in categories %}
+              <tr>
+                <td>
+                  <strong>{{ c.display_name }}</strong>
+                  {% if c.description %}<br><small style="color:var(--text-muted);">{{ c.description }}</small>{% endif %}
+                </td>
+                <td>{{ c.vehicle_type }} &rarr; {{ c.subcategory }}</td>
+                <td>{{ c.vehicle_count }} vehicles / {{ c.service_count }} services</td>
+                <td>
+                  {% if c.is_active %}
+                    <span class="status-badge status-completed">Active</span>
+                  {% else %}
+                    <span class="status-badge status-rejected">Inactive</span>
+                  {% endif %}
+                </td>
+                <td>
+                  <form method="POST" action="{{ url_for('admin.toggle_category_status', category_id=c.id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="btn btn-sm {% if c.is_active %}btn-danger{% else %}btn-success{% endif %}">
+                      {{ 'Deactivate' if c.is_active else 'Activate' }}
+                    </button>
+                  </form>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

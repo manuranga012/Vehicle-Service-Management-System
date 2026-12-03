@@ -1,0 +1,134 @@
+{% extends "dashboard_base.html" %}
+{% from "_macros.html" import status_badge, workflow_stepper %}
+{% block title %}Customer Dashboard | AutoCare VSMS{% endblock %}
+{% block page_title %}Customer Dashboard{% endblock %}
+
+{% block content %}
+<div class="stats-grid">
+  <div class="stat-card">
+    <div class="stat-label">Registered Vehicles</div>
+    <div class="stat-value">{{ summary.vehicles }}</div>
+    <div class="stat-hint"><a href="{{ url_for('customer.vehicles') }}">Manage vehicles &rarr;</a></div>
+  </div>
+  <div class="stat-card accent">
+    <div class="stat-label">Active Service Bookings</div>
+    <div class="stat-value">{{ summary.active_bookings }}</div>
+    <div class="stat-hint"><a href="{{ url_for('customer.bookings') }}">Track live status &rarr;</a></div>
+  </div>
+  <div class="stat-card success">
+    <div class="stat-label">Completed Services</div>
+    <div class="stat-value">{{ summary.completed_services }}</div>
+    <div class="stat-hint">Finished &amp; billed jobs</div>
+  </div>
+  <div class="stat-card navy">
+    <div class="stat-label">Unread Notifications</div>
+    <div class="stat-value">{{ summary.unread_notifications }}</div>
+    <div class="stat-hint"><a href="{{ url_for('customer.notifications') }}">View notifications &rarr;</a></div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Total Billed Amount</div>
+    <div class="stat-value">Rs. {{ "%.2f"|format(summary.total_billed) }}</div>
+    <div class="stat-hint">Across generated invoices</div>
+  </div>
+</div>
+
+{% if latest_booking %}
+  <div class="panel">
+    <div class="panel-header">
+      <h2 class="panel-title">Latest Service Status</h2>
+      {{ status_badge(latest_booking.status) }}
+    </div>
+    <div class="panel-body">
+      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:0.8rem; margin-bottom:0.5rem;">
+        <div>
+          <strong>Booking #{{ latest_booking.id }} &mdash; {{ latest_booking.brand }} {{ latest_booking.model }} ({{ latest_booking.registration_number }})</strong>
+          <div style="font-size:0.85rem; color:var(--text-muted);">
+            {{ latest_booking.service_type }} &bull; Preferred Date: {{ latest_booking.preferred_date }}
+          </div>
+        </div>
+        <div style="display:flex; gap:0.5rem;">
+          {% if latest_booking.bill_id %}
+            <a href="{{ url_for('main.view_bill', bill_id=latest_booking.bill_id) }}" class="btn btn-navy btn-sm">View Bill</a>
+          {% endif %}
+          <a href="{{ url_for('customer.bookings') }}" class="btn btn-outline btn-sm">Full Details</a>
+        </div>
+      </div>
+      {{ workflow_stepper(latest_booking.status, workflow_stages) }}
+    </div>
+  </div>
+{% endif %}
+
+<div class="grid-2" style="align-items: start;">
+  <div class="panel">
+    <div class="panel-header">
+      <h2 class="panel-title">Recent Service Bookings</h2>
+      <div class="toolbar">
+        <a href="{{ url_for('customer.vehicles') }}" class="btn btn-outline btn-sm">+ Add Vehicle</a>
+        <a href="{{ url_for('customer.book_service') }}" class="btn btn-accent btn-sm">+ Book Service</a>
+      </div>
+    </div>
+    <div class="panel-body">
+      {% if recent_bookings %}
+        {% for b in recent_bookings %}
+          <div class="job-card">
+            <div class="job-card-header">
+              <div>
+                <strong>Booking #{{ b.id }} &mdash; {{ b.brand }} {{ b.model }} ({{ b.registration_number }})</strong>
+                <div style="font-size: 0.84rem; color: var(--text-muted);">
+                  {{ b.service_type }} &bull; {{ b.preferred_date }}
+                </div>
+              </div>
+              <div style="display: flex; gap: 0.45rem; align-items: center;">
+                {{ status_badge(b.status) }}
+              </div>
+            </div>
+
+            {% if b.mechanic_name %}
+              <div style="font-size: 0.84rem; color: var(--navy-900);">
+                <strong>Mechanic:</strong> {{ b.mechanic_name }} ({{ b.mechanic_experience }} yrs exp)
+                {% if b.mechanic_rating > 0 %}
+                  &bull; <span class="star-rating">&#9733; {{ b.mechanic_rating }}/5</span>
+                {% endif %}
+              </div>
+            {% endif %}
+          </div>
+        {% endfor %}
+        <a href="{{ url_for('customer.bookings') }}" class="btn btn-primary btn-sm">View All Bookings &amp; Feedback</a>
+      {% else %}
+        <p style="color: var(--text-muted); margin-bottom: 1rem;">
+          You have not booked any vehicle services yet.
+        </p>
+        <a href="{{ url_for('customer.book_service') }}" class="btn btn-primary">Book Your First Service</a>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-header">
+      <h2 class="panel-title">Recent Notifications</h2>
+      <a href="{{ url_for('customer.notifications') }}" class="btn btn-outline btn-sm">View All</a>
+    </div>
+    <div class="panel-body" style="padding: 0;">
+      {% if notifications %}
+        {% for n in notifications %}
+          <div class="notif-item {% if not n.is_read %}unread{% endif %}">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+              <strong>{{ n.title }}</strong>
+              {% if not n.is_read %}
+                <form method="POST" action="{{ url_for('customer.mark_notification_read', notif_id=n.id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button type="submit" class="btn btn-outline btn-sm" style="padding:0.2rem 0.5rem; font-size:0.74rem;">Mark Read</button>
+                </form>
+              {% endif %}
+            </div>
+            <div style="color:var(--text-muted); margin-top:0.2rem;">{{ n.message }}</div>
+            <div class="notif-item-time">{{ n.created_at }}</div>
+          </div>
+        {% endfor %}
+      {% else %}
+        <div style="padding: 1.25rem; color: var(--text-muted);">No notifications yet.</div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

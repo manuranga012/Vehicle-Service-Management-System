@@ -1,0 +1,731 @@
+"""Comprehensive end-to-end integration tests for the upgraded VSMS."""
+
+import os
+import re
+import tempfile
+import unittest
+from datetime import date, datetime, timedelta
+
+from app import create_app
+from database.db import create_connection
+from database.init_db import initialize_database
+
+
+class TestVSMSUpgraded(unittest.TestCase):
+    """Verify OTP verification, CSRF, vehicle categories, compatible services, skill matching, notifications, feedback, and billing."""
+
+    def setUp(self):
+        self.tmp_dir = tempfile.TemporaryDirectory()
+        self.db_path = os.path.join(self.tmp_dir.name, "test_vsms.db")
+        initialize_database(db_path=self.db_path, reset=True)
+        self.sent_emails = []
+
+        def fake_mail_sender(to_email, subject, body_text):
+            self.sent_emails.append(
+                {"to": to_email, "subject": subject, "body": body_text}
+            )
+            return True, "Sent via test backend"
+
+        self.app = create_app(
+            {
+                "TESTING": True,
+                "DATABASE_PATH": self.db_path,
+                "SECRET_KEY": "test-secret-key",
+                "CSRF_ENABLED": True,
+                "MAIL_SENDER": fake_mail_sender,
+            }
+        )
+        self.client = self.app.test_client()
+
+    def tearDown(self):
+        self.tmp_dir.cleanup()
+
+    def _csrf_for(self, path="/login"):
+        res = self.client.get(path)
+        match = re.search(rb'name="csrf_token"\s+value="([^"]+)"', res.data)
+        if not match:
+            raise AssertionError(f"CSRF token not found on {path}")
+        return match.group(1).decode("utf-8")
+
+    def _post(self, path, data=None, form_page="/login", follow_redirects=False):
+        payload = dict(data or {})
+        payload["csrf_token"] = self._csrf_for(form_page)
+        return self.client.post(path, data=payload, follow_redirects=follow_redirects)
+
+    def login(self, email, password, follow_redirects=False):
+        return self._post(
+            "/login",
+            {"email": email, "password": password},
+            form_page="/login",
+            follow_redirects=follow_redirects,
+        )
+
+    def logout(self):
+        return self.client.get("/logout", follow_redirects=True)
+
+    def _extract_last_otp(self, recipient_email):
+        for mail in reversed(self.sent_emails):
+            if mail["to"].lower() == recipient_email.lower():
+                m = re.search(r"\b(\d{6})\b", mail["body"])
+                if m:
+                    return m.group(1)
+        return None
+
+    def test_all_post_forms_have_csrf_and_csrf_enforced(self):
+        # 1. Verify every POST form across all templates contains csrf_token
+        missing = []
+        for root, _, files in os.walk("templates"):
+            for fname in files:
+                if not fname.endswith(".html"):
+                    continue
+                full_path = os.path.join(root, fname)
+                with open(full_path, encoding="utf-8") as fh:
+                    content = fh.read()
+                for m in re.finditer(r'<form\b[^>]*method=["\']POST["\'][^>]*>', content, re.I):
+                    snippet = content[m.end() : m.end() + 300]
+                    if "csrf_token" not in snippet:
+                        missing.append((full_path, m.group(0)))
+        self.assertEqual(missing, [], f"POST forms missing CSRF token: {missing}")
+
+        # 2. Verify submitting POST without CSRF token returns 400
+        no_csrf = self.client.post(
+            "/login",
+            data={"email": "admin@vsms.com", "password": "Admin@123"},
+        )
+        self.assertEqual(no_csrf.status_code, 400)
+
+    def test_smtp_failure_never_pretends_otp_sent(self):
+        # Override mail sender to simulate unconfigured/failed SMTP
+        self.app.config["MAIL_SENDER"] = None
+        self.app.config["SMTP_HOST"] = ""
+        resp = self._post(
+            "/register",
+            {
+                "full_name": "Fail Mail User",
+                "email": "failmail@example.com",
+                "phone": "9900112233",
+                "address": "Test",
+                "password": "Password@1",
+                "confirm_password": "Password@1",
+            },
+            form_page="/register",
+            follow_redirects=True,
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn(b"Unable to send verification OTP email", resp.data)
+
+        conn = create_connection(self.db_path)
+        user = conn.execute(
+            "SELECT * FROM users WHERE email = 'failmail@example.com'"
+        ).fetchone()
+        conn.close()
+        self.assertIsNone(user)
+
+    def test_customer_and_mechanic_otp_verification_expiry_and_attempts(self):
+        # 1. Customer registers -> receives OTP email (hashed in DB)
+        reg = self._post(
+            "/register",
+            {
+                "full_name": "Kiran Rao",
+                "email": "kiran@example.com",
+                "phone": "9900112233",
+                "address": "12 HSR Layout",
+                "role": "admin",  # Spoof attempt must be ignored
+                "password": "Password@1",
+                "confirm_password": "Password@1",
+            },
+            form_page="/register",
+            follow_redirects=True,
+        )
+        self.assertIn(b"6-digit verification OTP has been sent", reg.data)
+
+        otp1 = self._extract_last_otp("kiran@example.com")
+        self.assertIsNotNone(otp1)
+
+        conn = create_connection(self.db_path)
+        user_row = conn.execute(
+            "SELECT * FROM users WHERE email = 'kiran@example.com'"
+        ).fetchone()
+        otp_row = conn.execute(
+            "SELECT * FROM otp_verifications WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+            (user_row["id"],),
+        ).fetchone()
+        conn.close()
+        self.assertEqual(user_row["role"], "customer")
+        self.assertEqual(user_row["is_verified"], 0)
+        # OTP must NEVER be stored in plain text
+        self.assertNotEqual(otp_row["otp_hash"], otp1)
+        self.assertNotIn(otp1, otp_row["otp_hash"])
+
+        # Unverified customer cannot log in
+        unverified_login = self.login("kiran@example.com", "Password@1", follow_redirects=True)
+        self.assertIn(b"not verified yet", unverified_login.data)
+
+        # Invalid OTP decrements attempts
+        wrong_otp = self._post(
+            "/verify-otp",
+            {"email": "kiran@example.com", "otp": "000000"},
+            form_page="/verify-otp",
+            follow_redirects=True,
+        )
+        self.assertIn(b"Incorrect OTP", wrong_otp.data)
+
+        # Simulate expired OTP
+        conn = create_connection(self.db_path)
+        past_ts = (datetime.now() - timedelta(minutes=20)).strftime("%Y-%m-%d %H:%M:%S")
+        conn.execute(
+            "UPDATE otp_verifications SET expires_at = ? WHERE user_id = ?",
+            (past_ts, user_row["id"]),
+        )
+        conn.commit()
+        conn.close()
+
+        exp_resp = self._post(
+            "/verify-otp",
+            {"email": "kiran@example.com", "otp": otp1},
+            form_page="/verify-otp",
+            follow_redirects=True,
+        )
+        self.assertIn(b"expired", exp_resp.data)
+
+        # Resend OTP and verify successfully
+        resend = self._post(
+            "/resend-otp",
+            {"email": "kiran@example.com"},
+            form_page="/verify-otp",
+            follow_redirects=True,
+        )
+        self.assertIn(b"A new 6-digit OTP has been sent", resend.data)
+        otp2 = self._extract_last_otp("kiran@example.com")
+        self.assertIsNotNone(otp2)
+
+        ok_ver = self._post(
+            "/verify-otp",
+            {"email": "kiran@example.com", "otp": otp2},
+            form_page="/verify-otp",
+            follow_redirects=True,
+        )
+        self.assertIn(b"OTP verified! Your account is now active", ok_ver.data)
+
+        # Duplicate registration using verified email rejected
+        dup = self._post(
+            "/register",
+            {
+                "full_name": "Kiran Clone",
+                "email": "kiran@example.com",
+                "phone": "9900112299",
+                "password": "Password@1",
+                "confirm_password": "Password@1",
+            },
+            form_page="/register",
+            follow_redirects=True,
+        )
+        self.assertIn(b"already exists", dup.data)
+
+        # Now Kiran can log in cleanly
+        cust_login = self.login("kiran@example.com", "Password@1", follow_redirects=True)
+        self.assertIn(b"Customer Dashboard", cust_login.data)
+        self.logout()
+
+        # 2. Admin creates a mechanic -> mechanic starts unverified, receives OTP, verifies, logs in
+        self.login("admin@vsms.com", "Admin@123")
+        conn = create_connection(self.db_path)
+        ev2_cat = conn.execute(
+            "SELECT id FROM vehicle_categories WHERE display_name = 'Electric Two Wheeler'"
+        ).fetchone()
+        conn.close()
+
+        add_m = self._post(
+            "/admin/mechanics/add",
+            {
+                "full_name": "Karthik EV",
+                "email": "karthik.ev@vsms.com",
+                "phone": "9845055443",
+                "specialization": "EV Battery & Motor",
+                "experience_years": "4",
+                "availability_status": "Available",
+                "category_ids": [str(ev2_cat["id"])],
+                "skills": ["EV Battery", "EV Motor & Controller"],
+                "password": "MechOtp@1",
+            },
+            form_page="/admin/mechanics",
+            follow_redirects=True,
+        )
+        self.assertIn(b"verification OTP sent to karthik.ev@vsms.com", add_m.data)
+        self.assertIn(b"Pending OTP", add_m.data)
+        self.logout()
+
+        # Unverified mechanic blocked from logging in
+        mech_blocked = self.login("karthik.ev@vsms.com", "MechOtp@1", follow_redirects=True)
+        self.assertIn(b"not verified yet", mech_blocked.data)
+
+        mech_otp = self._extract_last_otp("karthik.ev@vsms.com")
+        self.assertIsNotNone(mech_otp)
+        mech_ver = self._post(
+            "/verify-otp",
+            {"email": "karthik.ev@vsms.com", "otp": mech_otp},
+            form_page="/verify-otp",
+            follow_redirects=True,
+        )
+        self.assertIn(b"OTP verified", mech_ver.data)
+
+        mech_login = self.login("karthik.ev@vsms.com", "MechOtp@1")
+        self.assertEqual(mech_login.status_code, 302)
+        self.assertIn("/mechanic/dashboard", mech_login.headers["Location"])
+        self.logout()
+
+    def test_vehicle_categories_compatible_services_skill_matching_and_full_workflow(self):
+        # Log in as Priya (existing verified customer)
+        self.login("priya@example.com", "Cust@123")
+
+        conn = create_connection(self.db_path)
+        cat_ev2 = conn.execute(
+            "SELECT id FROM vehicle_categories WHERE display_name = 'Electric Two Wheeler'"
+        ).fetchone()["id"]
+        cat_tw_nogear = conn.execute(
+            "SELECT id FROM vehicle_categories WHERE display_name = 'Two Wheeler - Without Gear'"
+        ).fetchone()["id"]
+        oil_change_id = conn.execute(
+            "SELECT id FROM service_catalogue WHERE name = 'Engine Oil Change'"
+        ).fetchone()["id"]
+        chain_clean_id = conn.execute(
+            "SELECT id FROM service_catalogue WHERE name = 'Chain Cleaning and Lubrication'"
+        ).fetchone()["id"]
+        ev_batt_id = conn.execute(
+            "SELECT id FROM service_catalogue WHERE name = 'Battery Health Check'"
+        ).fetchone()["id"]
+        ev_motor_id = conn.execute(
+            "SELECT id FROM service_catalogue WHERE name = 'Motor Inspection'"
+        ).fetchone()["id"]
+        conn.close()
+
+        # Add an Electric Two Wheeler (Ather 450X) and a Two Wheeler Without Gear (Honda Activa)
+        self._post(
+            "/customer/vehicles/add",
+            {
+                "registration_number": "KA05EV1111",
+                "brand": "Ather",
+                "model": "450X",
+                "category_id": str(cat_ev2),
+                "fuel_type": "Electric",
+                "year": "2024",
+            },
+            form_page="/customer/vehicles",
+        )
+        self._post(
+            "/customer/vehicles/add",
+            {
+                "registration_number": "KA05SC2222",
+                "brand": "Honda",
+                "model": "Activa 6G",
+                "category_id": str(cat_tw_nogear),
+                "fuel_type": "Petrol",
+                "year": "2023",
+            },
+            form_page="/customer/vehicles",
+        )
+
+        conn = create_connection(self.db_path)
+        ather_id = conn.execute(
+            "SELECT id FROM vehicles WHERE registration_number = 'KA05EV1111'"
+        ).fetchone()["id"]
+        activa_id = conn.execute(
+            "SELECT id FROM vehicles WHERE registration_number = 'KA05SC2222'"
+        ).fetchone()["id"]
+        conn.close()
+
+        # Verify Electric Two Wheeler compatible services exclude Engine Oil Change & Chain Cleaning
+        api_ev = self.client.get(
+            f"/customer/api/vehicle-services/{ather_id}?service_ids={ev_batt_id},{ev_motor_id}"
+        )
+        self.assertEqual(api_ev.status_code, 200)
+        ev_data = api_ev.get_json()
+        ev_service_names = {s["name"] for s in ev_data["services"]}
+        self.assertIn("Battery Health Check", ev_service_names)
+        self.assertIn("Motor Inspection", ev_service_names)
+        self.assertNotIn("Engine Oil Change", ev_service_names)
+        self.assertNotIn("Clutch Inspection", ev_service_names)
+        self.assertNotIn("Gearbox Inspection", ev_service_names)
+
+        # Verify skill-matched mechanic for EV2 Battery & Motor is Anita Deshmukh (and NOT Rajesh)
+        matched_names = [m["full_name"] for m in ev_data["mechanics"]]
+        self.assertIn("Anita Deshmukh", matched_names)
+        self.assertNotIn("Rajesh Sharma", matched_names)
+
+        # Verify Two Wheeler Without Gear excludes Chain Cleaning and Clutch/Gearbox
+        api_sc = self.client.get(f"/customer/api/vehicle-services/{activa_id}")
+        sc_names = {s["name"] for s in api_sc.get_json()["services"]}
+        self.assertIn("CVT Inspection", sc_names)
+        self.assertIn("Belt Inspection", sc_names)
+        self.assertNotIn("Chain Cleaning and Lubrication", sc_names)
+        self.assertNotIn("Clutch Inspection", sc_names)
+        self.assertNotIn("Gearbox Inspection", sc_names)
+
+        # Backend MUST reject incompatible vehicle-service combinations
+        bad_book = self._post(
+            "/customer/book-service",
+            {
+                "vehicle_id": str(ather_id),
+                "service_ids": [str(oil_change_id)],
+                "preferred_date": (date.today() + timedelta(days=1)).isoformat(),
+                "issue_description": "Invalid ICE service on EV",
+            },
+            form_page="/customer/book-service",
+            follow_redirects=True,
+        )
+        self.assertIn(b"incompatible with this vehicle", bad_book.data)
+
+        bad_book2 = self._post(
+            "/customer/book-service",
+            {
+                "vehicle_id": str(activa_id),
+                "service_ids": [str(chain_clean_id)],
+                "preferred_date": (date.today() + timedelta(days=1)).isoformat(),
+            },
+            form_page="/customer/book-service",
+            follow_redirects=True,
+        )
+        self.assertIn(b"incompatible with this vehicle", bad_book2.data)
+
+        # Submit valid compatible EV booking with multiple services
+        tomorrow = (date.today() + timedelta(days=1)).isoformat()
+        good_book = self._post(
+            "/customer/book-service",
+            {
+                "vehicle_id": str(ather_id),
+                "service_ids": [str(ev_batt_id), str(ev_motor_id)],
+                "preferred_date": tomorrow,
+                "issue_description": "Range drop and slight motor whine.",
+            },
+            form_page="/customer/book-service",
+            follow_redirects=True,
+        )
+        self.assertIn(b"requested successfully", good_book.data)
+
+        conn = create_connection(self.db_path)
+        booking = conn.execute(
+            "SELECT * FROM bookings WHERE vehicle_id = ? ORDER BY id DESC LIMIT 1",
+            (ather_id,),
+        ).fetchone()
+        anita_mech_id = conn.execute(
+            "SELECT m.id FROM mechanics m JOIN users u ON m.user_id = u.id WHERE u.email = 'anita.mechanic@vsms.com'"
+        ).fetchone()["id"]
+        conn.close()
+        booking_id = booking["id"]
+
+        # Feedback must NOT be allowed before completion
+        early_fb = self._post(
+            f"/customer/bookings/{booking_id}/feedback",
+            {
+                "overall_rating": "5",
+                "service_quality": "5",
+                "mechanic_behaviour": "5",
+                "work_satisfaction": "5",
+                "comments": "Too early!",
+            },
+            form_page="/customer/bookings",
+            follow_redirects=True,
+        )
+        self.assertIn(b"after the service is Completed", early_fb.data)
+        self.logout()
+
+        # Admin approves and assigns Anita
+        self.login("admin@vsms.com", "Admin@123")
+        self._post(f"/admin/bookings/{booking_id}/approve", form_page="/admin/bookings")
+        self._post(
+            f"/admin/bookings/{booking_id}/assign",
+            {"mechanic_id": str(anita_mech_id), "notes": "Check BMS cells."},
+            form_page="/admin/bookings",
+        )
+        self.logout()
+
+        # Anita updates to In Progress and Completed
+        self.login("anita.mechanic@vsms.com", "Mech@123")
+        self._post(
+            f"/mechanic/jobs/{booking_id}/update",
+            {"status": "In Progress", "repair_notes": "Running EV battery cell balance scan."},
+            form_page="/mechanic/jobs",
+        )
+        self._post(
+            f"/mechanic/jobs/{booking_id}/update",
+            {"status": "Completed", "repair_notes": "Battery SoH 98%, motor bearing lubricated."},
+            form_page="/mechanic/jobs",
+        )
+        self.logout()
+
+        # Admin generates bill
+        self.login("admin@vsms.com", "Admin@123")
+        bill_res = self._post(
+            f"/admin/bookings/{booking_id}/generate-bill",
+            {
+                "labour_charges": "900.00",
+                "additional_charges": "350.00",
+                "bill_notes": "EV diagnostic report & bearing lube.",
+            },
+            form_page="/admin/bills",
+            follow_redirects=True,
+        )
+        self.assertIn(b"1250.00", bill_res.data)
+        self.logout()
+
+        # Customer checks notifications (submitted, approved, assigned, started, completed, bill generated = 6!)
+        self.login("priya@example.com", "Cust@123")
+        notif_page = self.client.get("/customer/notifications")
+        self.assertIn(b"Booking Request Submitted", notif_page.data)
+        self.assertIn(b"Booking Approved", notif_page.data)
+        self.assertIn(b"Mechanic Assigned", notif_page.data)
+        self.assertIn(b"Service Work Started", notif_page.data)
+        self.assertIn(b"Service Completed", notif_page.data)
+        self.assertIn(b"Bill Generated", notif_page.data)
+
+        # Mark all notifications read
+        self._post("/customer/notifications/read-all", form_page="/customer/notifications")
+        conn = create_connection(self.db_path)
+        unread_after = conn.execute(
+            "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0",
+            (booking["customer_id"],),
+        ).fetchone()[0]
+        conn.close()
+        self.assertEqual(unread_after, 0)
+
+        # Customer submits feedback & rating; duplicate feedback is rejected
+        fb_ok = self._post(
+            f"/customer/bookings/{booking_id}/feedback",
+            {
+                "overall_rating": "5",
+                "service_quality": "5",
+                "mechanic_behaviour": "5",
+                "work_satisfaction": "5",
+                "comments": "Excellent EV diagnostic service by Anita!",
+            },
+            form_page="/customer/bookings",
+            follow_redirects=True,
+        )
+        self.assertIn(b"Thank you! Your feedback", fb_ok.data)
+
+        fb_dup = self._post(
+            f"/customer/bookings/{booking_id}/feedback",
+            {
+                "overall_rating": "4",
+                "service_quality": "4",
+                "mechanic_behaviour": "4",
+                "work_satisfaction": "4",
+                "comments": "Duplicate attempt",
+            },
+            form_page="/customer/bookings",
+            follow_redirects=True,
+        )
+        self.assertIn(b"already submitted feedback", fb_dup.data)
+        self.logout()
+
+        # Another customer gets 403 if attempting to submit feedback for Priya's booking
+        self.login("arjun@example.com", "Cust@123")
+        unauth_fb = self._post(
+            f"/customer/bookings/{booking_id}/feedback",
+            {
+                "overall_rating": "1",
+                "service_quality": "1",
+                "mechanic_behaviour": "1",
+                "work_satisfaction": "1",
+            },
+            form_page="/customer/bookings",
+        )
+        self.assertEqual(unauth_fb.status_code, 403)
+        self.logout()
+
+        # Admin views feedback & mechanic ratings, and manages service catalogue / categories
+        self.login("admin@vsms.com", "Admin@123")
+        fb_admin = self.client.get("/admin/feedback")
+        self.assertEqual(fb_admin.status_code, 200)
+        self.assertIn(b"Excellent EV diagnostic service by Anita!", fb_admin.data)
+
+        # Admin adds a new service to catalogue & toggles a category
+        add_svc = self._post(
+            "/admin/services/add",
+            {
+                "name": "EV Software Firmware Update",
+                "skill_tag": "EV Motor & Controller",
+                "estimated_price": "400.00",
+                "category_ids": [str(cat_ev2)],
+                "description": "Update motor controller firmware.",
+            },
+            form_page="/admin/services",
+            follow_redirects=True,
+        )
+        self.assertIn(b"EV Software Firmware Update", add_svc.data)
+
+        add_cat = self._post(
+            "/admin/categories/add",
+            {
+                "vehicle_type": "Four Wheeler",
+                "subcategory": "Luxury Sedan",
+                "display_name": "Four Wheeler - Luxury Sedan",
+                "description": "Premium sedan servicing",
+            },
+            form_page="/admin/categories",
+            follow_redirects=True,
+        )
+        self.assertIn(b"Four Wheeler - Luxury Sedan", add_cat.data)
+
+    def test_strict_10_digit_phone_validation_and_new_logo_across_pages(self):
+        # Verify strict 10-digit phone validation on Customer registration
+        invalid_phones = ["987654321", "98765432101", "98765abc12", "98765 43210", "+919876543210", "98765-43210"]
+        for bad_phone in invalid_phones:
+            resp = self._post(
+                "/register",
+                {
+                    "full_name": "Phone Test",
+                    "email": "phonetest@example.com",
+                    "phone": bad_phone,
+                    "password": "Password@1",
+                    "confirm_password": "Password@1",
+                },
+                form_page="/register",
+                follow_redirects=True,
+            )
+            self.assertIn(b"exactly 10 digits", resp.data, f"Failed to reject phone: {bad_phone}")
+
+        # Verify strict 10-digit phone validation on Admin Add Mechanic
+        self.login("admin@vsms.com", "Admin@123")
+        for bad_phone in ("123456789", "12345678901", "98ab567890"):
+            m_resp = self._post(
+                "/admin/mechanics/add",
+                {
+                    "full_name": "Bad Phone Mech",
+                    "email": "badmech@vsms.com",
+                    "phone": bad_phone,
+                    "password": "Password@1",
+                },
+                form_page="/admin/mechanics",
+                follow_redirects=True,
+            )
+            self.assertIn(b"10-digit phone number", m_resp.data)
+
+        # Verify AUTOCARE logo asset exists & renders across public, auth, and all 3 role dashboards (and old VS brand-mark is gone)
+        self.assertTrue(os.path.isfile("static/images/autocare-logo.png"))
+
+        admin_dash = self.client.get("/admin/dashboard")
+        self.assertIn(b"autocare-logo.png", admin_dash.data)
+        self.assertNotIn(b"brand-mark", admin_dash.data)
+        self.logout()
+
+        for path in ["/", "/login", "/register", "/verify-otp", "/forgot-password"]:
+            page = self.client.get(path)
+            self.assertEqual(page.status_code, 200)
+            self.assertIn(b"autocare-logo.png", page.data)
+            self.assertNotIn(b"brand-mark", page.data)
+
+        self.login("priya@example.com", "Cust@123")
+        cust_dash = self.client.get("/customer/dashboard")
+        self.assertIn(b"autocare-logo.png", cust_dash.data)
+        self.assertNotIn(b"brand-mark", cust_dash.data)
+        self.logout()
+
+        self.login("rajesh.mechanic@vsms.com", "Mech@123")
+        mech_dash = self.client.get("/mechanic/dashboard")
+        self.assertIn(b"autocare-logo.png", mech_dash.data)
+        self.assertNotIn(b"brand-mark", mech_dash.data)
+        self.logout()
+
+    def test_real_smtp_delivery_paths_and_dotenv_loader(self):
+        import smtplib
+        from unittest.mock import MagicMock, patch
+        from config import _load_dotenv_file
+
+        # 1. Test .env parser
+        dotenv_path = os.path.join(self.tmp_dir.name, ".env")
+        with open(dotenv_path, "w", encoding="utf-8") as fh:
+            fh.write("VSMS_TEST_DOTENV_KEY='loaded-from-dotenv'\n")
+        _load_dotenv_file(dotenv_path)
+        self.assertEqual(os.environ.pop("VSMS_TEST_DOTENV_KEY", None), "loaded-from-dotenv")
+
+        # 2. Test STARTTLS SMTP delivery path (port 587)
+        sent_messages = []
+
+        class FakeSMTP:
+            def __init__(self, host, port, timeout=15):
+                self.host = host
+                self.port = port
+                self.tls_started = False
+                self.logged_in = None
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def ehlo(self):
+                pass
+
+            def starttls(self):
+                self.tls_started = True
+
+            def login(self, user, pwd):
+                self.logged_in = (user, pwd)
+
+            def send_message(self, msg):
+                body_part = msg.get_body(preferencelist=("plain",))
+                body_txt = body_part.get_content() if body_part else msg.as_string()
+                sent_messages.append(
+                    {"to": msg["To"], "subject": msg["Subject"], "body": body_txt, "tls": self.tls_started}
+                )
+
+        self.app.config["MAIL_SENDER"] = None
+        self.app.config["SMTP_HOST"] = "smtp.gmail.com"
+        self.app.config["SMTP_PORT"] = 587
+        self.app.config["SMTP_USER"] = "noreply@autocare.local"
+        self.app.config["SMTP_PASSWORD"] = "app-pass-1234"
+        self.app.config["SMTP_FROM"] = "noreply@autocare.local"
+        self.app.config["SMTP_USE_TLS"] = True
+        self.app.config["SMTP_USE_SSL"] = False
+
+        with patch("backend.email_service.smtplib.SMTP", FakeSMTP):
+            reg = self._post(
+                "/register",
+                {
+                    "full_name": "Real SMTP User",
+                    "email": "realsmtp@example.com",
+                    "phone": "9876543210",
+                    "address": "Bengaluru",
+                    "password": "Password@1",
+                    "confirm_password": "Password@1",
+                },
+                form_page="/register",
+                follow_redirects=True,
+            )
+            self.assertIn(b"6-digit verification OTP has been sent", reg.data)
+            self.assertEqual(len(sent_messages), 1)
+            self.assertTrue(sent_messages[0]["tls"])
+            otp_match = re.search(r"\b(\d{6})\b", sent_messages[0]["body"])
+            self.assertIsNotNone(otp_match)
+
+            ver = self._post(
+                "/verify-otp",
+                {"email": "realsmtp@example.com", "otp": otp_match.group(1)},
+                form_page="/verify-otp",
+                follow_redirects=True,
+            )
+            self.assertIn(b"OTP verified! Your account is now active", ver.data)
+
+        # 3. Test SMTPAuthenticationError handling returns honest error
+        bad_smtp = MagicMock()
+        bad_smtp.__enter__.return_value.login.side_effect = smtplib.SMTPAuthenticationError(535, b"Bad credentials")
+        with patch("backend.email_service.smtplib.SMTP", return_value=bad_smtp):
+            fail_reg = self._post(
+                "/register",
+                {
+                    "full_name": "Auth Fail",
+                    "email": "authfail@example.com",
+                    "phone": "9876543211",
+                    "password": "Password@1",
+                    "confirm_password": "Password@1",
+                },
+                form_page="/register",
+                follow_redirects=True,
+            )
+            self.assertIn(b"SMTP authentication failed", fail_reg.data)
+
+
+if __name__ == "__main__":
+    unittest.main()

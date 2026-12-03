@@ -1,0 +1,170 @@
+{% extends "base.html" %}
+{% block title %}Vehicle Service Management System | Home{% endblock %}
+
+{% block body %}
+<section id="home" class="hero-section">
+  <div class="container hero-grid">
+    <div>
+      <span class="hero-badge">Smart Garage &amp; Workshop Platform</span>
+      <h1 class="hero-title">
+        Complete <span>Vehicle Service</span> Management System
+      </h1>
+      <p class="hero-subtitle">
+        Streamline vehicle maintenance from appointment booking to mechanic assignment,
+        real-time repair tracking, and digital billing — all inside one unified, role-based platform.
+      </p>
+      <div class="hero-cta">
+        {% if current_user %}
+          <a href="{{ url_for(dashboard_endpoint) }}" class="btn btn-accent btn-lg">Open Dashboard</a>
+        {% else %}
+          <a href="{{ url_for('main.register') }}" class="btn btn-accent btn-lg">Register as Customer</a>
+          <a href="{{ url_for('main.login') }}" class="btn btn-outline-light btn-lg">Portal Login</a>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="hero-stats-card">
+      <h3>Live Workshop Snapshot</h3>
+      <div class="hero-stat-list">
+        <div class="hero-stat-item">
+          <span>Certified Mechanics Active</span>
+          <strong>{{ stats.mechanics_count }}</strong>
+        </div>
+        <div class="hero-stat-item">
+          <span>Vehicles Serviced &amp; Completed</span>
+          <strong>{{ stats.completed_count }}</strong>
+        </div>
+        <div class="hero-stat-item">
+          <span>Registered Customers</span>
+          <strong>{{ stats.customers_count }}</strong>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="about" class="section section-light">
+  <div class="container about-grid">
+    <div class="about-image">
+      <img src="{{ url_for('static', filename='images/service-bay.jpg') }}" alt="Certified automotive technician inspecting vehicle with digital diagnostics">
+    </div>
+    <div>
+      <span class="section-tag">About The System</span>
+      <h2 style="font-size: 2rem; color: var(--navy-900); margin-bottom: 0.85rem;">
+        Transparent Garage Operations for Customers, Admins &amp; Mechanics
+      </h2>
+      <p style="color: var(--text-muted); margin-bottom: 1rem;">
+        AutoCare VSMS replaces manual workshop logbooks with a structured, database-backed workflow.
+        Vehicle owners register their vehicles and book service slots online, administrators oversee approvals,
+        mechanic scheduling, and final invoicing, while mechanics update repair progress directly from the service bay.
+      </p>
+      <div class="about-features">
+        <div class="about-feature">
+          <strong>Role-Based Portals</strong>
+          <span>Dedicated dashboards for Customer, Admin &amp; Mechanic</span>
+        </div>
+        <div class="about-feature">
+          <strong>6-Stage Status Tracking</strong>
+          <span>Live visibility from request to final bill generation</span>
+        </div>
+        <div class="about-feature">
+          <strong>Repair Audit Notes</strong>
+          <span>Timestamped diagnostic and repair updates per job</span>
+        </div>
+        <div class="about-feature">
+          <strong>Print-Ready Invoices</strong>
+          <span>Detailed labour &amp; service billing with PDF export</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="services" class="section">
+  <div class="container">
+    <div class="section-header">
+      <span class="section-tag">What We Offer</span>
+      <h2>Available Vehicle Services</h2>
+      <p>Comprehensive maintenance, diagnostics, and repair services handled by specialized technicians.</p>
+    </div>
+
+    <div class="services-grid">
+      {% for svc in catalogue_services %}
+        <div class="service-card">
+          <div class="service-icon">{{ "%02d"|format(loop.index) }}</div>
+          <h3>{{ svc.name }}</h3>
+          <p>{{ svc.description }}</p>
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<section id="how-it-works" class="section section-navy">
+  <div class="container">
+    <div class="section-header">
+      <span class="section-tag" style="color: #fdba74;">Service Workflow</span>
+      <h2>How It Works</h2>
+      <p>Every booking moves cleanly through six transparent stages tracked in SQLite.</p>
+    </div>
+
+    <div class="steps-grid">
+      <div class="step-card">
+        <div class="step-num">1</div>
+        <h3>Booking Requested</h3>
+        <p>Customer selects a registered vehicle, service type, and preferred appointment date.</p>
+      </div>
+      <div class="step-card">
+        <div class="step-num">2</div>
+        <h3>Booking Approved</h3>
+        <p>Administrator reviews incoming slot availability and approves the request.</p>
+      </div>
+      <div class="step-card">
+        <div class="step-num">3</div>
+        <h3>Mechanic Assigned</h3>
+        <p>Administrator assigns a qualified mechanic based on specialization and workload.</p>
+      </div>
+      <div class="step-card">
+        <div class="step-num">4</div>
+        <h3>In Progress</h3>
+        <p>Mechanic inspects the vehicle, performs repairs, and logs live diagnostic notes.</p>
+      </div>
+      <div class="step-card">
+        <div class="step-num">5</div>
+        <h3>Completed</h3>
+        <p>Mechanic verifies quality checks and marks the service job as completed.</p>
+      </div>
+      <div class="step-card">
+        <div class="step-num">6</div>
+        <h3>Bill Generated</h3>
+        <p>Administrator finalizes labour and service charges; customer views or prints the PDF bill.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="contact" class="section section-light">
+  <div class="container">
+    <div class="section-header">
+      <span class="section-tag">Get In Touch</span>
+      <h2>Contact Service Center</h2>
+      <p>Need assistance with an appointment or fleet servicing? Reach our service desk anytime.</p>
+    </div>
+
+    <div class="contact-grid">
+      <div class="contact-card">
+        <h3>Service Center Address</h3>
+        <p>AutoCare Hub, Plot 24, Industrial Layout, Bengaluru, Karnataka 560001</p>
+      </div>
+      <div class="contact-card">
+        <h3>Support Desk</h3>
+        <p>Phone: +91 80 4123 7890<br>Email: support@autocare-vsms.local</p>
+      </div>
+      <div class="contact-card">
+        <h3>Working Hours</h3>
+        <p>Monday – Saturday: 8:30 AM – 7:00 PM<br>Sunday: Emergency Breakdown Support</p>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,187 @@
+{% extends "dashboard_base.html" %}
+{% block title %}My Vehicles | AutoCare VSMS{% endblock %}
+{% block page_title %}My Vehicles{% endblock %}
+
+{% block content %}
+<div class="grid-2" style="align-items: start;">
+  <div class="panel">
+    <div class="panel-header">
+      <h2 class="panel-title">Add New Vehicle</h2>
+    </div>
+    <div class="panel-body">
+      <form method="POST" action="{{ url_for('customer.add_vehicle') }}" data-vehicle-form="true">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="form-group">
+          <label class="form-label" for="regNo">Vehicle Registration Number *</label>
+          <input type="text" id="regNo" name="registration_number" class="form-control" placeholder="e.g., KA01AB1234" required style="text-transform: uppercase;">
+        </div>
+
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label" for="vBrand">Brand *</label>
+            <input type="text" id="vBrand" name="brand" class="form-control" placeholder="e.g., Honda / Ather / Hyundai" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="vModel">Model *</label>
+            <input type="text" id="vModel" name="model" class="form-control" placeholder="e.g., Activa 6G / City / 450X" required>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label" for="vTypeSelect">Vehicle Type *</label>
+            <select id="vTypeSelect" class="form-control" data-vehicle-type-select required>
+              <option value="">-- Select Vehicle Type --</option>
+              <option value="Two Wheeler">Two Wheeler</option>
+              <option value="Four Wheeler">Four Wheeler</option>
+              <option value="Electric Vehicle (EV)">Electric Vehicle (EV)</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="vCategorySelect">Category / Subcategory *</label>
+            <select id="vCategorySelect" name="category_id" class="form-control" data-category-select required>
+              <option value="">-- Select Category --</option>
+              {% for cat in categories %}
+                <option value="{{ cat.id }}" data-vtype="{{ cat.vehicle_type }}">{{ cat.display_name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label" for="vFuel">Fuel / Power Type *</label>
+            <select id="vFuel" name="fuel_type" class="form-control" data-fuel-select required>
+              {% for ft in fuel_types %}
+                <option value="{{ ft }}">{{ ft }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="vYear">Manufacturing Year</label>
+            <input type="number" id="vYear" name="year" class="form-control" placeholder="e.g., 2023" min="1980" max="2027">
+          </div>
+        </div>
+
+        <button type="submit" class="btn btn-accent" style="width: 100%;">Add Vehicle</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-header">
+      <h2 class="panel-title">Registered Vehicles ({{ vehicles|length }})</h2>
+    </div>
+    <div class="panel-body" style="padding: 0;">
+      {% if vehicles %}
+        <div class="table-responsive">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Reg. Number</th>
+                <th>Vehicle Details</th>
+                <th>Category &amp; Fuel</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for v in vehicles %}
+                <tr>
+                  <td><strong>{{ v.registration_number }}</strong></td>
+                  <td>
+                    {{ v.brand }} {{ v.model }}
+                    {% if v.year %}<br><small style="color: var(--text-muted);">Year: {{ v.year }}</small>{% endif %}
+                  </td>
+                  <td>
+                    <strong>{{ v.category_display or v.vehicle_type }}</strong><br>
+                    <small style="color: var(--text-muted);">Fuel: {{ v.fuel_type or 'Petrol' }}</small>
+                  </td>
+                  <td>
+                    <div style="display: flex; flex-wrap: wrap; gap: 0.4rem;">
+                      <a href="{{ url_for('customer.book_service', vehicle_id=v.id) }}" class="btn btn-primary btn-sm">Book</a>
+                      <button type="button" class="btn btn-outline btn-sm" data-open-modal="editVehicleModal{{ v.id }}">Edit</button>
+                      {% if v.booking_count == 0 %}
+                        <form method="POST" action="{{ url_for('customer.delete_vehicle', vehicle_id=v.id) }}" style="display: inline;">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                          <button type="submit" class="btn btn-danger btn-sm" data-confirm="Remove vehicle {{ v.registration_number }}?">Delete</button>
+                        </form>
+                      {% endif %}
+                    </div>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <div style="padding: 1.5rem; color: var(--text-muted);">
+          No vehicles registered yet. Use the form on the left to add your vehicle.
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{% for v in vehicles %}
+  <div class="modal-backdrop" id="editVehicleModal{{ v.id }}">
+    <div class="modal-box">
+      <div class="modal-header">
+        <strong>Edit Vehicle: {{ v.registration_number }}</strong>
+        <button type="button" class="modal-close" data-close-modal>&times;</button>
+      </div>
+      <div class="modal-body">
+        <form method="POST" action="{{ url_for('customer.edit_vehicle', vehicle_id=v.id) }}" data-vehicle-form="true">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <div class="form-group">
+            <label class="form-label">Registration Number *</label>
+            <input type="text" name="registration_number" class="form-control" value="{{ v.registration_number }}" required style="text-transform: uppercase;">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Brand *</label>
+            <input type="text" name="brand" class="form-control" value="{{ v.brand }}" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Model *</label>
+            <input type="text" name="model" class="form-control" value="{{ v.model }}" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Vehicle Type *</label>
+            <select class="form-control" data-vehicle-type-select required>
+              <option value="Two Wheeler" {% if v.vehicle_type == 'Two Wheeler' %}selected{% endif %}>Two Wheeler</option>
+              <option value="Four Wheeler" {% if v.vehicle_type == 'Four Wheeler' %}selected{% endif %}>Four Wheeler</option>
+              <option value="Electric Vehicle (EV)" {% if v.vehicle_type == 'Electric Vehicle (EV)' %}selected{% endif %}>Electric Vehicle (EV)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Category / Subcategory *</label>
+            <select name="category_id" class="form-control" data-category-select required>
+              {% for cat in categories %}
+                <option value="{{ cat.id }}" data-vtype="{{ cat.vehicle_type }}" {% if cat.id == v.category_id %}selected{% endif %}>
+                  {{ cat.display_name }}
+                </option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Fuel / Power Type *</label>
+            <select name="fuel_type" class="form-control" data-fuel-select required>
+              {% for ft in fuel_types %}
+                <option value="{{ ft }}" {% if ft == v.fuel_type %}selected{% endif %}>{{ ft }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Year</label>
+            <input type="number" name="year" class="form-control" value="{{ v.year or '' }}" min="1980" max="2027">
+          </div>
+          <div style="display: flex; gap: 0.6rem; justify-content: flex-end;">
+            <button type="button" class="btn btn-outline" data-close-modal>Cancel</button>
+            <button type="submit" class="btn btn-primary">Save Changes</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+{% endfor %}
+{% endblock %}

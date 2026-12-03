@@ -1,0 +1,50 @@
+{% extends "dashboard_base.html" %}
+{% block title %}My Notifications | AutoCare VSMS{% endblock %}
+{% block page_title %}Service Notifications{% endblock %}
+
+{% block content %}
+<div class="panel">
+  <div class="panel-header">
+    <h2 class="panel-title">All Notifications ({{ notifications|length }})</h2>
+    {% if unread_notifications_count > 0 %}
+      <form method="POST" action="{{ url_for('customer.mark_all_notifications_read') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-primary btn-sm">Mark All as Read ({{ unread_notifications_count }})</button>
+      </form>
+    {% endif %}
+  </div>
+  <div class="panel-body" style="padding: 0;">
+    {% if notifications %}
+      {% for n in notifications %}
+        <div class="notif-item {% if not n.is_read %}unread{% endif %}" style="display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; padding:1rem 1.25rem;">
+          <div>
+            <div style="display:flex; align-items:center; gap:0.5rem;">
+              <strong>{{ n.title }}</strong>
+              {% if not n.is_read %}
+                <span class="status-badge status-approved">Unread</span>
+              {% else %}
+                <span class="status-badge" style="background:#e2e8f0; color:#475569;">Read</span>
+              {% endif %}
+            </div>
+            <div style="color: var(--text-main); margin-top:0.25rem;">{{ n.message }}</div>
+            <div class="notif-item-time">
+              {{ n.created_at }}
+              {% if n.booking_id %} &bull; <a href="{{ url_for('customer.bookings') }}">Booking #{{ n.booking_id }}</a>{% endif %}
+            </div>
+          </div>
+          {% if not n.is_read %}
+            <form method="POST" action="{{ url_for('customer.mark_notification_read', notif_id=n.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn btn-outline btn-sm">Mark as Read</button>
+            </form>
+          {% endif %}
+        </div>
+      {% endfor %}
+    {% else %}
+      <div style="padding: 1.5rem; color: var(--text-muted);">
+        You do not have any notifications yet. Notifications appear here whenever your booking status changes.
+      </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

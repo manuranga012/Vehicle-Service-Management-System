@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Verify Email OTP | Vehicle Service Management System{% endblock %}
+
+{% block body %}
+<main class="auth-page">
+  <div class="auth-card">
+    <div class="auth-header">
+      <img src="{{ url_for('static', filename='images/autocare-logo.png') }}" alt="AUTOCARE Logo" class="brand-logo-img">
+      <h1>Verify Email OTP</h1>
+      <p>Enter the 6-digit verification code sent to your email address to activate your Customer or Mechanic account.</p>
+    </div>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="flash-stack">
+          {% for category, message in messages %}
+            <div class="alert alert-{{ category }}">
+              <span>{{ message }}</span>
+              <button type="button" class="alert-close" aria-label="Close">&times;</button>
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+
+    <form method="POST" action="{{ url_for('main.verify_otp') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-group">
+        <label class="form-label" for="otpEmail">Registered Email Address *</label>
+        <input
+          type="email"
+          id="otpEmail"
+          name="email"
+          class="form-control"
+          value="{{ email or '' }}"
+          placeholder="you@example.com"
+          required
+        >
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="otpCode">6-Digit OTP *</label>
+        <input
+          type="text"
+          id="otpCode"
+          name="otp"
+          class="form-control"
+          placeholder="123456"
+          maxlength="6"
+          pattern="[0-9]{6}"
+          inputmode="numeric"
+          required
+          style="letter-spacing: 0.25em; font-weight: 700; font-size: 1.1rem; text-align: center;"
+        >
+      </div>
+
+      <button type="submit" class="btn btn-primary" style="width: 100%;">Verify &amp; Activate Account</button>
+    </form>
+
+    <form method="POST" action="{{ url_for('main.resend_otp') }}" style="margin-top: 0.85rem;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="email" id="resendOtpEmail" value="{{ email or '' }}">
+      <button type="submit" class="btn btn-outline" style="width: 100%;" onclick="document.getElementById('resendOtpEmail').value = document.getElementById('otpEmail').value;">
+        Resend OTP
+      </button>
+    </form>
+
+    <div class="auth-footer">
+      Already verified? <a href="{{ url_for('main.login') }}"><strong>Back to Login</strong></a>
+    </div>
+  </div>
+</main>
+{% endblock %}
