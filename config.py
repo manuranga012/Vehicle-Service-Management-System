@@ -49,6 +49,8 @@ class Config:
     # OTP settings
     OTP_EXPIRY_MINUTES = int(_env_first("VSMS_OTP_EXPIRY_MINUTES", default="10"))
     OTP_MAX_ATTEMPTS = int(_env_first("VSMS_OTP_MAX_ATTEMPTS", default="5"))
+    # 'auto' = use sandbox OTP banner when SMTP is not configured; 'true' = force sandbox; 'false' = require SMTP
+    OTP_SANDBOX_MODE = _env_first("VSMS_OTP_SANDBOX", default="auto").lower()
 
     # SMTP email configuration (never store real passwords in source code)
     SMTP_HOST = _env_first("VSMS_SMTP_HOST", "SMTP_HOST", "MAIL_SERVER", default="")

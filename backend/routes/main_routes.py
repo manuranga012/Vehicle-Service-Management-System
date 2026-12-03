@@ -20,7 +20,7 @@ from backend.auth import (
     login_required,
     verify_password,
 )
-from backend.email_service import send_otp_email
+from backend.email_service import deliver_otp
 from backend.security import create_otp_record, verify_otp_record
 from backend.validators import (
     clean_text,
@@ -213,14 +213,14 @@ def register():
             max_attempts=max_attempts,
         )
 
-        sent_ok, mail_msg = send_otp_email(
+        ok, delivery_mode, mail_msg = deliver_otp(
             email,
             full_name,
             otp_code,
             "customer_registration",
             expiry_minutes=expiry_mins,
         )
-        if not sent_ok:
+        if not ok:
             db.rollback()
             flash(
                 f"Unable to send verification OTP email ({mail_msg}). Registration was not completed.",
@@ -231,10 +231,20 @@ def register():
         db.commit()
         session["pending_otp_email"] = email
         session["pending_otp_purpose"] = "customer_registration"
-        flash(
-            f"A 6-digit verification OTP has been sent to {email}. Enter it below to activate your account.",
-            "success",
-        )
+        if delivery_mode == "sandbox":
+            session["sandbox_otp_preview"] = otp_code
+            session["sandbox_otp_email"] = email
+            flash(
+                "Sandbox OTP Mode active: use the 6-digit verification code displayed below to activate your account.",
+                "info",
+            )
+        else:
+            session.pop("sandbox_otp_preview", None)
+            session.pop("sandbox_otp_email", None)
+            flash(
+                f"A 6-digit verification OTP has been sent to {email}. Enter it below to activate your account.",
+                "success",
+            )
         return redirect(url_for("main.verify_otp", email=email))
 
     return render_template("auth/register.html", form_data=form_data)
@@ -247,14 +257,28 @@ def verify_otp():
         return redirect(url_for(dashboard_endpoint_for_role(g.current_user["role"])))
 
     email = validate_email(request.args.get("email") or session.get("pending_otp_email") or "")
+    sandbox_otp = (
+        session.get("sandbox_otp_preview")
+        if email and session.get("sandbox_otp_email") == email
+        else None
+    )
 
     if request.method == "POST":
         email = validate_email(request.form.get("email"))
         otp_code = request.form.get("otp") or ""
+        sandbox_otp = (
+            session.get("sandbox_otp_preview")
+            if email and session.get("sandbox_otp_email") == email
+            else None
+        )
 
         if not email:
             flash("Please enter your registered email address.", "danger")
-            return render_template("auth/verify_otp.html", email=request.form.get("email", ""))
+            return render_template(
+                "auth/verify_otp.html",
+                email=request.form.get("email", ""),
+                sandbox_otp=sandbox_otp,
+            )
 
         db = get_db()
         user = db.execute(
@@ -264,7 +288,7 @@ def verify_otp():
 
         if user is None:
             flash("No pending registration found for that email address.", "danger")
-            return render_template("auth/verify_otp.html", email=email)
+            return render_template("auth/verify_otp.html", email=email, sandbox_otp=sandbox_otp)
 
         if user["is_verified"]:
             flash("This account is already verified. Please log in.", "info")
@@ -279,14 +303,16 @@ def verify_otp():
         if not ok:
             session["pending_otp_email"] = email
             flash(msg, "danger")
-            return render_template("auth/verify_otp.html", email=email)
+            return render_template("auth/verify_otp.html", email=email, sandbox_otp=sandbox_otp)
 
         session.pop("pending_otp_email", None)
         session.pop("pending_otp_purpose", None)
+        session.pop("sandbox_otp_preview", None)
+        session.pop("sandbox_otp_email", None)
         flash("OTP verified! Your account is now active. Please log in.", "success")
         return redirect(url_for("main.login"))
 
-    return render_template("auth/verify_otp.html", email=email or "")
+    return render_template("auth/verify_otp.html", email=email or "", sandbox_otp=sandbox_otp)
 
 
 @main_bp.route("/resend-otp", methods=["POST"])
@@ -327,21 +353,28 @@ def resend_otp():
         expiry_minutes=expiry_mins,
         max_attempts=max_attempts,
     )
-    sent_ok, mail_msg = send_otp_email(
+    ok, delivery_mode, mail_msg = deliver_otp(
         user["email"],
         user["full_name"],
         otp_code,
         purpose,
         expiry_minutes=expiry_mins,
     )
-    if not sent_ok:
+    if not ok:
         db.rollback()
         flash(f"Failed to send OTP email ({mail_msg}). Please check SMTP configuration.", "danger")
         return redirect(url_for("main.verify_otp", email=email))
 
     db.commit()
     session["pending_otp_email"] = user["email"]
-    flash(f"A new 6-digit OTP has been sent to {user['email']}.", "success")
+    if delivery_mode == "sandbox":
+        session["sandbox_otp_preview"] = otp_code
+        session["sandbox_otp_email"] = user["email"]
+        flash("Sandbox OTP Mode: a fresh 6-digit OTP is displayed below.", "info")
+    else:
+        session.pop("sandbox_otp_preview", None)
+        session.pop("sandbox_otp_email", None)
+        flash(f"A new 6-digit OTP has been sent to {user['email']}.", "success")
     return redirect(url_for("main.verify_otp", email=user["email"]))
 
 

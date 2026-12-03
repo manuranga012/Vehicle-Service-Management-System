@@ -102,6 +102,29 @@ def send_otp_email(to_email, full_name, otp_code, purpose, expiry_minutes=10):
     return send_email(to_email, subject, body_text, body_html=body_html)
 
 
+def deliver_otp(to_email, full_name, otp_code, purpose, expiry_minutes=10):
+    """Deliver an OTP via configured SMTP, or return sandbox mode when enabled.
+
+    Returns (ok: bool, mode: 'smtp'|'sandbox'|'error', detail: str).
+    """
+    sandbox_mode = str(current_app.config.get("OTP_SANDBOX_MODE", "auto")).lower()
+    has_mail_backend = is_smtp_configured() or callable(current_app.config.get("MAIL_SENDER"))
+
+    if sandbox_mode == "true" or (sandbox_mode == "auto" and not has_mail_backend):
+        return True, "sandbox", "Sandbox OTP Mode active (SMTP not configured)."
+
+    sent_ok, detail = send_otp_email(
+        to_email,
+        full_name,
+        otp_code,
+        purpose,
+        expiry_minutes=expiry_minutes,
+    )
+    if sent_ok:
+        return True, "smtp", detail
+    return False, "error", detail
+
+
 def send_notification_email(to_email, full_name, title, message):
     """Best-effort booking status email notification when SMTP is configured."""
     if not is_smtp_configured() and not callable(current_app.config.get("MAIL_SENDER")):
