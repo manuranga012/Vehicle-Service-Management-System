@@ -23,17 +23,92 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // Customer Notification Bell dropdown
+  // Customer Notification Bell dropdown + automatic read on open
   const notifBellBtn = document.getElementById("notifBellBtn");
   const notifDropdown = document.getElementById("notifDropdown");
   if (notifBellBtn && notifDropdown) {
+    let markInFlight = false;
+
+    const syncUnreadUI = (remainingUnread) => {
+      const count = Math.max(0, Number(remainingUnread) || 0);
+      notifBellBtn.dataset.unreadCount = String(count);
+
+      const topBadge = document.getElementById("notifUnreadBadge");
+      const sidebarBadge = document.getElementById("sidebarNotifBadge");
+      if (count === 0) {
+        if (topBadge) topBadge.remove();
+        if (sidebarBadge) sidebarBadge.remove();
+      } else {
+        if (topBadge) topBadge.textContent = String(count);
+        if (sidebarBadge) sidebarBadge.textContent = String(count);
+      }
+
+      const headerText = document.getElementById("notifDropdownHeaderText");
+      if (headerText) {
+        headerText.textContent = `Notifications (${count} unread)`;
+      }
+    };
+
+    const markUnreadOnOpen = async () => {
+      const unreadCount = Number(notifBellBtn.dataset.unreadCount || "0");
+      if (unreadCount <= 0 || markInFlight) {
+        return;
+      }
+      const markUrl = notifBellBtn.dataset.markReadUrl;
+      if (!markUrl) {
+        return;
+      }
+      const csrfMeta = document.querySelector('meta[name="csrf-token"]');
+      const csrfToken = csrfMeta ? csrfMeta.getAttribute("content") : "";
+      const maxNotifId = Number(notifBellBtn.dataset.maxNotifId || "0");
+
+      markInFlight = true;
+      try {
+        const response = await fetch(markUrl, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+            "X-CSRFToken": csrfToken,
+          },
+          body: JSON.stringify(maxNotifId > 0 ? { max_id: maxNotifId } : {}),
+        });
+        if (!response.ok) {
+          return;
+        }
+        const data = await response.json();
+        syncUnreadUI(data.unread_count);
+
+        notifDropdown.querySelectorAll(".notif-item.unread").forEach((item) => {
+          const itemId = Number(item.dataset.notifId || "0");
+          if (!maxNotifId || itemId <= maxNotifId) {
+            item.classList.remove("unread");
+            const pill = item.querySelector(".notif-new-pill");
+            if (pill) {
+              pill.textContent = "Read";
+              pill.style.color = "var(--text-muted)";
+            }
+          }
+        });
+      } catch (_err) {
+        // Keep badge count intact if the request fails
+      } finally {
+        markInFlight = false;
+      }
+    };
+
     notifBellBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      notifDropdown.classList.toggle("open");
+      const isOpen = notifDropdown.classList.toggle("open");
+      notifBellBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+      if (isOpen) {
+        markUnreadOnOpen();
+      }
     });
     document.addEventListener("click", (e) => {
       if (!notifDropdown.contains(e.target) && !notifBellBtn.contains(e.target)) {
         notifDropdown.classList.remove("open");
+        notifBellBtn.setAttribute("aria-expanded", "false");
       }
     });
   }

@@ -1075,6 +1075,135 @@ class TestVSMSUpgraded(unittest.TestCase):
             )
             self.assertIn(b"SMTP authentication failed", fail_reg.data)
 
+    def test_automatic_notification_read_on_open_and_authorization(self):
+        """Opening the notification dropdown or page automatically marks only that customer's unread notifications read."""
+        from backend.services import create_notification
+
+        # Unauthenticated requests are blocked (with valid CSRF token from /login)
+        csrf_anon = self._csrf_for("/login")
+        anon_res = self.client.post(
+            "/customer/api/notifications/mark-read",
+            headers={"X-CSRFToken": csrf_anon},
+            json={},
+        )
+        self.assertEqual(anon_res.status_code, 302)
+
+        # Admin and Mechanic cannot call customer notification API
+        self.login("admin@vsms.com", "Admin@123")
+        csrf_admin = self._csrf_for("/admin/dashboard")
+        admin_res = self.client.post(
+            "/customer/api/notifications/mark-read",
+            headers={"X-CSRFToken": csrf_admin},
+            json={},
+        )
+        self.assertEqual(admin_res.status_code, 403)
+        self.logout()
+
+        # Seed distinct unread notifications for Priya and Arjun
+        conn = create_connection(self.db_path)
+        priya_id = conn.execute("SELECT id FROM users WHERE email = 'priya@example.com'").fetchone()["id"]
+        arjun_id = conn.execute("SELECT id FROM users WHERE email = 'arjun@example.com'").fetchone()["id"]
+        conn.execute("UPDATE notifications SET is_read = 1 WHERE user_id IN (?, ?)", (priya_id, arjun_id))
+        conn.commit()
+        create_notification(conn, priya_id, "Priya Update 1", "Inspection started.")
+        create_notification(conn, priya_id, "Priya Update 2", "Service completed.")
+        create_notification(conn, arjun_id, "Arjun Private Update", "Your bill is ready.")
+        priya_unread_before = conn.execute(
+            "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0", (priya_id,)
+        ).fetchone()[0]
+        arjun_unread_before = conn.execute(
+            "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0", (arjun_id,)
+        ).fetchone()[0]
+        conn.close()
+        self.assertEqual(priya_unread_before, 2)
+        self.assertEqual(arjun_unread_before, 1)
+
+        # Priya logs in and sees unread badge + CSRF meta + auto-read bell attributes across customer pages
+        self.login("priya@example.com", "Cust@123")
+        dash = self.client.get("/customer/dashboard")
+        self.assertEqual(dash.status_code, 200)
+        self.assertIn(b'data-unread-count="2"', dash.data)
+        self.assertIn(b'id="notifUnreadBadge"', dash.data)
+        self.assertIn(b'id="sidebarNotifBadge"', dash.data)
+
+        vehicles_page = self.client.get("/customer/vehicles")
+        self.assertEqual(vehicles_page.status_code, 200)
+        self.assertIn(b'data-unread-count="2"', vehicles_page.data)
+
+        meta_match = re.search(rb'<meta name="csrf-token" content="([^"]+)"', vehicles_page.data)
+        max_id_match = re.search(rb'data-max-notif-id="(\d+)"', vehicles_page.data)
+        self.assertIsNotNone(meta_match)
+        self.assertIsNotNone(max_id_match)
+        csrf_priya = meta_match.group(1).decode("utf-8")
+        max_id = int(max_id_match.group(1).decode("utf-8"))
+
+        # Missing CSRF token is rejected
+        no_csrf = self.client.post("/customer/api/notifications/mark-read", json={"max_id": max_id})
+        self.assertEqual(no_csrf.status_code, 400)
+
+        # Opening notification bell dropdown triggers automatic mark-read
+        mark_res = self.client.post(
+            "/customer/api/notifications/mark-read",
+            headers={"X-CSRFToken": csrf_priya},
+            json={"max_id": max_id},
+        )
+        self.assertEqual(mark_res.status_code, 200)
+        payload = mark_res.get_json()
+        self.assertEqual(payload["marked_count"], 2)
+        self.assertEqual(payload["unread_count"], 0)
+
+        # Second call performs zero duplicate updates
+        second_res = self.client.post(
+            "/customer/api/notifications/mark-read",
+            headers={"X-CSRFToken": csrf_priya},
+            json={"max_id": max_id},
+        )
+        self.assertEqual(second_res.status_code, 200)
+        self.assertEqual(second_res.get_json()["marked_count"], 0)
+
+        # Verify SQLite: Priya has 0 unread, Arjun still has 1 unread
+        conn = create_connection(self.db_path)
+        priya_unread_after = conn.execute(
+            "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0", (priya_id,)
+        ).fetchone()[0]
+        arjun_unread_after = conn.execute(
+            "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0", (arjun_id,)
+        ).fetchone()[0]
+        self.assertEqual(priya_unread_after, 0)
+        self.assertEqual(arjun_unread_after, 1)
+
+        # Subsequent customer page load reflects 0 unread cleanly
+        dash_after = self.client.get("/customer/dashboard")
+        self.assertIn(b'data-unread-count="0"', dash_after.data)
+        self.assertNotIn(b'id="notifUnreadBadge"', dash_after.data)
+        self.assertIn(b"Notifications (0 unread)", dash_after.data)
+
+        # New notification created AFTER panel was opened remains UNREAD until opened again
+        create_notification(conn, priya_id, "Invoice Ready", "Your new bill is ready.")
+        unread_new = conn.execute(
+            "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0", (priya_id,)
+        ).fetchone()[0]
+        conn.close()
+        self.assertEqual(unread_new, 1)
+
+        dash_new = self.client.get("/customer/dashboard")
+        self.assertIn(b'data-unread-count="1"', dash_new.data)
+        self.assertIn(b'id="notifUnreadBadge"', dash_new.data)
+
+        # Opening /customer/notifications page directly auto-marks the new notification as READ
+        notif_page = self.client.get("/customer/notifications")
+        self.assertEqual(notif_page.status_code, 200)
+        self.assertIn(b"Invoice Ready", notif_page.data)
+        self.assertIn(b"Notifications (0 unread)", notif_page.data)
+        self.assertNotIn(b'id="notifUnreadBadge"', notif_page.data)
+
+        conn = create_connection(self.db_path)
+        final_unread = conn.execute(
+            "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0", (priya_id,)
+        ).fetchone()[0]
+        conn.close()
+        self.assertEqual(final_unread, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

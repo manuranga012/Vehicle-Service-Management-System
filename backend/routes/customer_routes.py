@@ -689,7 +689,7 @@ def submit_feedback(booking_id):
 @customer_bp.route("/notifications")
 @role_required("customer")
 def notifications():
-    """Display all customer notifications with read/unread state."""
+    """Display all customer notifications and automatically mark unread ones as read."""
     db = get_db()
     uid = g.current_user["id"]
     rows = db.execute(
@@ -702,7 +702,69 @@ def notifications():
         """,
         (uid,),
     ).fetchall()
-    return render_template("customer/notifications.html", notifications=rows)
+
+    newly_read_ids = {r["id"] for r in rows if not r["is_read"]}
+    if newly_read_ids:
+        max_id = max(r["id"] for r in rows)
+        cur = db.execute(
+            "UPDATE notifications SET is_read = 1 WHERE user_id = ? AND is_read = 0 AND id <= ?",
+            (uid, max_id),
+        )
+        if cur.rowcount > 0:
+            db.commit()
+
+    return render_template(
+        "customer/notifications.html",
+        notifications=rows,
+        newly_read_ids=newly_read_ids,
+    )
+
+
+@customer_bp.route("/api/notifications/mark-read", methods=["POST"])
+@role_required("customer")
+def api_mark_notifications_read():
+    """Automatically mark unread notifications as read when the customer opens the notification panel."""
+    db = get_db()
+    uid = g.current_user["id"]
+
+    payload = request.get_json(silent=True) or {}
+    raw_max_id = payload.get("max_id")
+    max_id = None
+    if raw_max_id is not None and str(raw_max_id).strip() != "":
+        try:
+            parsed = int(raw_max_id)
+            if parsed > 0:
+                max_id = parsed
+        except (TypeError, ValueError):
+            max_id = None
+
+    if max_id is not None:
+        cur = db.execute(
+            "UPDATE notifications SET is_read = 1 WHERE user_id = ? AND is_read = 0 AND id <= ?",
+            (uid, max_id),
+        )
+    else:
+        cur = db.execute(
+            "UPDATE notifications SET is_read = 1 WHERE user_id = ? AND is_read = 0",
+            (uid,),
+        )
+
+    marked_count = cur.rowcount or 0
+    if marked_count > 0:
+        db.commit()
+
+    remaining_unread = db.execute(
+        "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0",
+        (uid,),
+    ).fetchone()[0]
+
+    return jsonify(
+        {
+            "status": "ok",
+            "marked_count": marked_count,
+            "unread_count": remaining_unread,
+        }
+    )
 
 
 @customer_bp.route("/notifications/<int:notif_id>/read", methods=["POST"])

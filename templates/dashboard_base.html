@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
   <title>{% block title %}Dashboard | AutoCare VSMS{% endblock %}</title>
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='images/autocare-logo.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
@@ -28,7 +29,7 @@
           <a href="{{ url_for('customer.notifications') }}" class="sidebar-link {% if request.endpoint == 'customer.notifications' %}active{% endif %}">
             <span>Notifications</span>
             {% if unread_notifications_count > 0 %}
-              <span class="sidebar-badge">{{ unread_notifications_count }}</span>
+              <span class="sidebar-badge" id="sidebarNotifBadge">{{ unread_notifications_count }}</span>
             {% endif %}
           </a>
           <a href="{{ url_for('customer.profile') }}" class="sidebar-link {% if request.endpoint == 'customer.profile' %}active{% endif %}">My Profile</a>
@@ -67,8 +68,18 @@
         </div>
         <div class="topbar-right">
           {% if current_user.role == 'customer' %}
+            {% set latest_notif_id = (recent_notifications | map(attribute='id') | max) if recent_notifications else 0 %}
             <div class="notif-wrapper">
-              <button type="button" class="notif-bell-btn" id="notifBellBtn" aria-label="Notifications">
+              <button
+                type="button"
+                class="notif-bell-btn"
+                id="notifBellBtn"
+                aria-label="Notifications"
+                aria-expanded="false"
+                data-unread-count="{{ unread_notifications_count }}"
+                data-max-notif-id="{{ latest_notif_id }}"
+                data-mark-read-url="{{ url_for('customer.api_mark_notifications_read') }}"
+              >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
                   <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
@@ -80,24 +91,15 @@
 
               <div class="notif-dropdown" id="notifDropdown">
                 <div class="notif-dropdown-header">
-                  <span>Notifications ({{ unread_notifications_count }} unread)</span>
-                  {% if unread_notifications_count > 0 %}
-                    <form method="POST" action="{{ url_for('customer.mark_all_notifications_read') }}" style="display:inline;">
-                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                      <button type="submit" style="background:none; border:none; color:#fdba74; font-size:0.76rem; font-weight:700; cursor:pointer;">Mark all read</button>
-                    </form>
-                  {% endif %}
+                  <span id="notifDropdownHeaderText">Notifications ({{ unread_notifications_count }} unread)</span>
                 </div>
                 {% if recent_notifications %}
                   {% for n in recent_notifications %}
-                    <div class="notif-item {% if not n.is_read %}unread{% endif %}">
+                    <div class="notif-item {% if not n.is_read %}unread{% endif %}" data-notif-id="{{ n.id }}">
                       <div style="display:flex; justify-content:space-between; gap:0.5rem;">
                         <strong>{{ n.title }}</strong>
                         {% if not n.is_read %}
-                          <form method="POST" action="{{ url_for('customer.mark_notification_read', notif_id=n.id) }}">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                            <button type="submit" style="background:none; border:none; color:var(--blue-600); font-size:0.72rem; cursor:pointer; font-weight:600;">Mark read</button>
-                          </form>
+                          <span class="notif-new-pill" style="color:var(--blue-600); font-size:0.72rem; font-weight:700;">New</span>
                         {% endif %}
                       </div>
                       <div style="color: var(--text-muted); margin-top:0.15rem;">{{ n.message }}</div>

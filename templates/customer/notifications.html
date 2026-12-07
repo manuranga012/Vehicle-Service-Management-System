@@ -6,22 +6,17 @@
 <div class="panel">
   <div class="panel-header">
     <h2 class="panel-title">All Notifications ({{ notifications|length }})</h2>
-    {% if unread_notifications_count > 0 %}
-      <form method="POST" action="{{ url_for('customer.mark_all_notifications_read') }}">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button type="submit" class="btn btn-primary btn-sm">Mark All as Read ({{ unread_notifications_count }})</button>
-      </form>
-    {% endif %}
+    <span class="status-badge" style="background:#e2e8f0; color:#475569;">0 Unread</span>
   </div>
   <div class="panel-body" style="padding: 0;">
     {% if notifications %}
       {% for n in notifications %}
-        <div class="notif-item {% if not n.is_read %}unread{% endif %}" style="display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; padding:1rem 1.25rem;">
+        <div class="notif-item" style="display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; padding:1rem 1.25rem;">
           <div>
             <div style="display:flex; align-items:center; gap:0.5rem;">
               <strong>{{ n.title }}</strong>
-              {% if not n.is_read %}
-                <span class="status-badge status-approved">Unread</span>
+              {% if n.id in newly_read_ids %}
+                <span class="status-badge" style="background:#dbeafe; color:#1d4ed8;">New &bull; Marked Read</span>
               {% else %}
                 <span class="status-badge" style="background:#e2e8f0; color:#475569;">Read</span>
               {% endif %}
@@ -32,12 +27,6 @@
               {% if n.booking_id %} &bull; <a href="{{ url_for('customer.bookings') }}">Booking #{{ n.booking_id }}</a>{% endif %}
             </div>
           </div>
-          {% if not n.is_read %}
-            <form method="POST" action="{{ url_for('customer.mark_notification_read', notif_id=n.id) }}">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <button type="submit" class="btn btn-outline btn-sm">Mark as Read</button>
-            </form>
-          {% endif %}
         </div>
       {% endfor %}
     {% else %}
