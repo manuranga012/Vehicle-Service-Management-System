@@ -1103,20 +1103,22 @@ class TestVSMSUpgraded(unittest.TestCase):
 
         # Seed distinct unread notifications for Priya and Arjun
         conn = create_connection(self.db_path)
-        priya_id = conn.execute("SELECT id FROM users WHERE email = 'priya@example.com'").fetchone()["id"]
-        arjun_id = conn.execute("SELECT id FROM users WHERE email = 'arjun@example.com'").fetchone()["id"]
-        conn.execute("UPDATE notifications SET is_read = 1 WHERE user_id IN (?, ?)", (priya_id, arjun_id))
-        conn.commit()
-        create_notification(conn, priya_id, "Priya Update 1", "Inspection started.")
-        create_notification(conn, priya_id, "Priya Update 2", "Service completed.")
-        create_notification(conn, arjun_id, "Arjun Private Update", "Your bill is ready.")
-        priya_unread_before = conn.execute(
-            "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0", (priya_id,)
-        ).fetchone()[0]
-        arjun_unread_before = conn.execute(
-            "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0", (arjun_id,)
-        ).fetchone()[0]
-        conn.close()
+        try:
+            priya_id = conn.execute("SELECT id FROM users WHERE email = 'priya@example.com'").fetchone()["id"]
+            arjun_id = conn.execute("SELECT id FROM users WHERE email = 'arjun@example.com'").fetchone()["id"]
+            conn.execute("UPDATE notifications SET is_read = 1 WHERE user_id IN (?, ?)", (priya_id, arjun_id))
+            create_notification(conn, priya_id, None, "Priya Update 1", "Inspection started.", send_mail=False)
+            create_notification(conn, priya_id, None, "Priya Update 2", "Service completed.", send_mail=False)
+            create_notification(conn, arjun_id, None, "Arjun Private Update", "Your bill is ready.", send_mail=False)
+            conn.commit()
+            priya_unread_before = conn.execute(
+                "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0", (priya_id,)
+            ).fetchone()[0]
+            arjun_unread_before = conn.execute(
+                "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0", (arjun_id,)
+            ).fetchone()[0]
+        finally:
+            conn.close()
         self.assertEqual(priya_unread_before, 2)
         self.assertEqual(arjun_unread_before, 1)
 
@@ -1165,12 +1167,15 @@ class TestVSMSUpgraded(unittest.TestCase):
 
         # Verify SQLite: Priya has 0 unread, Arjun still has 1 unread
         conn = create_connection(self.db_path)
-        priya_unread_after = conn.execute(
-            "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0", (priya_id,)
-        ).fetchone()[0]
-        arjun_unread_after = conn.execute(
-            "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0", (arjun_id,)
-        ).fetchone()[0]
+        try:
+            priya_unread_after = conn.execute(
+                "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0", (priya_id,)
+            ).fetchone()[0]
+            arjun_unread_after = conn.execute(
+                "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0", (arjun_id,)
+            ).fetchone()[0]
+        finally:
+            conn.close()
         self.assertEqual(priya_unread_after, 0)
         self.assertEqual(arjun_unread_after, 1)
 
@@ -1181,11 +1186,15 @@ class TestVSMSUpgraded(unittest.TestCase):
         self.assertIn(b"Notifications (0 unread)", dash_after.data)
 
         # New notification created AFTER panel was opened remains UNREAD until opened again
-        create_notification(conn, priya_id, "Invoice Ready", "Your new bill is ready.")
-        unread_new = conn.execute(
-            "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0", (priya_id,)
-        ).fetchone()[0]
-        conn.close()
+        conn = create_connection(self.db_path)
+        try:
+            create_notification(conn, priya_id, None, "Invoice Ready", "Your new bill is ready.", send_mail=False)
+            conn.commit()
+            unread_new = conn.execute(
+                "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0", (priya_id,)
+            ).fetchone()[0]
+        finally:
+            conn.close()
         self.assertEqual(unread_new, 1)
 
         dash_new = self.client.get("/customer/dashboard")
