@@ -21,7 +21,7 @@ from backend.auth import (
     verify_password,
 )
 from backend.email_service import deliver_otp
-from backend.security import create_otp_record, verify_otp_record
+from backend.security import check_resend_cooldown, create_otp_record, verify_otp_record
 from backend.validators import (
     clean_text,
     validate_email,
@@ -342,6 +342,15 @@ def resend_otp():
         if user["role"] == "mechanic"
         else "customer_registration"
     )
+    cooldown_secs = current_app.config.get("OTP_RESEND_COOLDOWN_SECONDS", 60)
+    allowed, wait_secs = check_resend_cooldown(db, user["id"], purpose, cooldown_secs)
+    if not allowed:
+        flash(
+            f"Please wait {wait_secs} second(s) before requesting another OTP.",
+            "warning",
+        )
+        return redirect(url_for("main.verify_otp", email=email))
+
     expiry_mins = current_app.config.get("OTP_EXPIRY_MINUTES", 10)
     max_attempts = current_app.config.get("OTP_MAX_ATTEMPTS", 5)
 
@@ -388,53 +397,206 @@ def logout():
 
 @main_bp.route("/forgot-password", methods=["GET", "POST"])
 def forgot_password():
-    """Verify registered email and phone number to reset a user's password."""
+    """Step 1 of OTP-based password recovery: request a 6-digit recovery OTP."""
     if g.current_user is not None:
         return redirect(url_for(dashboard_endpoint_for_role(g.current_user["role"])))
 
     if request.method == "POST":
         email = validate_email(request.form.get("email"))
-        phone = validate_phone(request.form.get("phone"))
+        if not email:
+            flash("Please enter a valid registered email address.", "danger")
+            return render_template("auth/forgot_password.html", email=request.form.get("email", ""))
+
+        db = get_db()
+        user = db.execute(
+            "SELECT id, full_name, email, is_active, is_verified FROM users WHERE LOWER(email) = LOWER(?)",
+            (email,),
+        ).fetchone()
+
+        if user is None or not user["is_active"] or not user["is_verified"]:
+            flash(
+                "No active verified account found for that email address.",
+                "danger",
+            )
+            return render_template("auth/forgot_password.html", email=email)
+
+        cooldown_secs = current_app.config.get("OTP_RESEND_COOLDOWN_SECONDS", 60)
+        allowed, wait_secs = check_resend_cooldown(db, user["id"], "password_reset", cooldown_secs)
+        if not allowed:
+            flash(
+                f"Please wait {wait_secs} second(s) before requesting another recovery OTP.",
+                "warning",
+            )
+            session["reset_otp_email"] = user["email"]
+            return redirect(url_for("main.reset_password", email=user["email"]))
+
+        expiry_mins = current_app.config.get("OTP_EXPIRY_MINUTES", 10)
+        max_attempts = current_app.config.get("OTP_MAX_ATTEMPTS", 5)
+        _, otp_code, _ = create_otp_record(
+            db,
+            user["id"],
+            user["email"],
+            "password_reset",
+            expiry_minutes=expiry_mins,
+            max_attempts=max_attempts,
+        )
+        ok, delivery_mode, mail_msg = deliver_otp(
+            user["email"],
+            user["full_name"],
+            otp_code,
+            "password_reset",
+            expiry_minutes=expiry_mins,
+        )
+        if not ok:
+            db.rollback()
+            flash(
+                f"Unable to send password recovery OTP ({mail_msg}).",
+                "danger",
+            )
+            return render_template("auth/forgot_password.html", email=email)
+
+        db.commit()
+        session["reset_otp_email"] = user["email"]
+        if delivery_mode == "sandbox":
+            session["sandbox_reset_otp"] = otp_code
+            session["sandbox_reset_email"] = user["email"]
+            flash(
+                "Sandbox OTP Mode active: enter the recovery OTP displayed below to reset your password.",
+                "info",
+            )
+        else:
+            session.pop("sandbox_reset_otp", None)
+            session.pop("sandbox_reset_email", None)
+            flash(
+                f"A 6-digit password recovery OTP has been sent to {user['email']}.",
+                "success",
+            )
+        return redirect(url_for("main.reset_password", email=user["email"]))
+
+    return render_template("auth/forgot_password.html")
+
+
+@main_bp.route("/reset-password", methods=["GET", "POST"])
+def reset_password():
+    """Step 2 of OTP-based password recovery: verify OTP and update password."""
+    if g.current_user is not None:
+        return redirect(url_for(dashboard_endpoint_for_role(g.current_user["role"])))
+
+    email = validate_email(request.args.get("email") or session.get("reset_otp_email") or "")
+    sandbox_otp = (
+        session.get("sandbox_reset_otp")
+        if email and session.get("sandbox_reset_email") == email
+        else None
+    )
+
+    if request.method == "POST":
+        email = validate_email(request.form.get("email"))
+        otp_code = request.form.get("otp") or ""
         new_password = request.form.get("new_password") or ""
         confirm_password = request.form.get("confirm_password") or ""
+        sandbox_otp = (
+            session.get("sandbox_reset_otp")
+            if email and session.get("sandbox_reset_email") == email
+            else None
+        )
 
-        if not email or not phone:
-            flash("Please provide a valid registered email and a 10-digit phone number (0-9 only).", "danger")
-            return render_template("auth/forgot_password.html", email=request.form.get("email", ""))
+        if not email:
+            flash("Please provide a valid email address.", "danger")
+            return render_template(
+                "auth/reset_password.html",
+                email=request.form.get("email", ""),
+                sandbox_otp=sandbox_otp,
+            )
 
         pwd_err = validate_password(new_password)
         if pwd_err:
             flash(pwd_err, "danger")
-            return render_template("auth/forgot_password.html", email=email)
+            return render_template("auth/reset_password.html", email=email, sandbox_otp=sandbox_otp)
         if new_password != confirm_password:
             flash("New password and confirmation do not match.", "danger")
-            return render_template("auth/forgot_password.html", email=email)
+            return render_template("auth/reset_password.html", email=email, sandbox_otp=sandbox_otp)
 
         db = get_db()
         user = db.execute(
-            "SELECT id, phone, is_active FROM users WHERE LOWER(email) = LOWER(?)",
+            "SELECT id, email, is_active, is_verified FROM users WHERE LOWER(email) = LOWER(?)",
             (email,),
         ).fetchone()
 
-        if user is None or not user["is_active"]:
-            flash("No active account matched the supplied email and phone number.", "danger")
-            return render_template("auth/forgot_password.html", email=email)
+        if user is None or not user["is_active"] or not user["is_verified"]:
+            flash("No active verified account matched that email address.", "danger")
+            return render_template("auth/reset_password.html", email=email, sandbox_otp=sandbox_otp)
 
-        stored_digits = "".join(ch for ch in user["phone"] if ch.isdigit())
-        input_digits = "".join(ch for ch in phone if ch.isdigit())
-        if stored_digits != input_digits:
-            flash("Phone number does not match our records for this email.", "danger")
-            return render_template("auth/forgot_password.html", email=email)
+        ok, msg = verify_otp_record(
+            db, user["id"], "password_reset", otp_code, activate_user=False
+        )
+        if not ok:
+            flash(msg, "danger")
+            return render_template("auth/reset_password.html", email=email, sandbox_otp=sandbox_otp)
 
         db.execute(
             "UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?",
             (hash_password(new_password), user["id"]),
         )
         db.commit()
+        session.pop("reset_otp_email", None)
+        session.pop("sandbox_reset_otp", None)
+        session.pop("sandbox_reset_email", None)
         flash("Password reset successfully! Please log in with your new password.", "success")
         return redirect(url_for("main.login"))
 
-    return render_template("auth/forgot_password.html")
+    return render_template("auth/reset_password.html", email=email or "", sandbox_otp=sandbox_otp)
+
+
+@main_bp.route("/resend-reset-otp", methods=["POST"])
+def resend_reset_otp():
+    """Resend password recovery OTP with cooldown enforcement."""
+    email = validate_email(request.form.get("email") or session.get("reset_otp_email") or "")
+    if not email:
+        flash("Please enter a valid email address.", "danger")
+        return redirect(url_for("main.forgot_password"))
+
+    db = get_db()
+    user = db.execute(
+        "SELECT id, full_name, email, is_active, is_verified FROM users WHERE LOWER(email) = LOWER(?)",
+        (email,),
+    ).fetchone()
+    if user is None or not user["is_active"] or not user["is_verified"]:
+        flash("No active verified account matched that email address.", "danger")
+        return redirect(url_for("main.forgot_password"))
+
+    cooldown_secs = current_app.config.get("OTP_RESEND_COOLDOWN_SECONDS", 60)
+    allowed, wait_secs = check_resend_cooldown(db, user["id"], "password_reset", cooldown_secs)
+    if not allowed:
+        flash(
+            f"Please wait {wait_secs} second(s) before requesting another recovery OTP.",
+            "warning",
+        )
+        return redirect(url_for("main.reset_password", email=user["email"]))
+
+    expiry_mins = current_app.config.get("OTP_EXPIRY_MINUTES", 10)
+    max_attempts = current_app.config.get("OTP_MAX_ATTEMPTS", 5)
+    _, otp_code, _ = create_otp_record(
+        db, user["id"], user["email"], "password_reset", expiry_mins, max_attempts
+    )
+    ok, delivery_mode, mail_msg = deliver_otp(
+        user["email"], user["full_name"], otp_code, "password_reset", expiry_mins
+    )
+    if not ok:
+        db.rollback()
+        flash(f"Failed to send recovery OTP ({mail_msg}).", "danger")
+        return redirect(url_for("main.reset_password", email=user["email"]))
+
+    db.commit()
+    session["reset_otp_email"] = user["email"]
+    if delivery_mode == "sandbox":
+        session["sandbox_reset_otp"] = otp_code
+        session["sandbox_reset_email"] = user["email"]
+        flash("Sandbox OTP Mode: a fresh recovery OTP is displayed below.", "info")
+    else:
+        session.pop("sandbox_reset_otp", None)
+        session.pop("sandbox_reset_email", None)
+        flash(f"A new recovery OTP has been sent to {user['email']}.", "success")
+    return redirect(url_for("main.reset_password", email=user["email"]))
 
 
 @main_bp.route("/change-password", methods=["GET", "POST"])
@@ -493,7 +655,10 @@ def view_bill(bill_id):
             bi.booking_id,
             bi.customer_id,
             bi.labour_charges,
+            bi.service_charges,
             bi.additional_charges,
+            bi.tax_rate,
+            bi.tax_amount,
             bi.total_amount,
             bi.bill_notes,
             bi.generated_at,
@@ -537,4 +702,15 @@ def view_bill(bill_id):
     else:
         abort(403)
 
-    return render_template("customer/bill_view.html", bill=bill)
+    services_list = db.execute(
+        """
+        SELECT sc.name, sc.estimated_price
+        FROM booking_services bs
+        JOIN service_catalogue sc ON bs.service_id = sc.id
+        WHERE bs.booking_id = ?
+        ORDER BY sc.name
+        """,
+        (bill["booking_id"],),
+    ).fetchall()
+
+    return render_template("customer/bill_view.html", bill=bill, services_list=services_list)

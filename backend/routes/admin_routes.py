@@ -1,19 +1,26 @@
 """Administrator module routes: dashboard, OTP statuses, services, categories, mechanics, bookings, feedback, and billing."""
 
 import os
+from decimal import Decimal, ROUND_HALF_UP
 from flask import Blueprint, current_app, flash, g, redirect, render_template, request, url_for
 from werkzeug.utils import secure_filename
 
 from backend.auth import hash_password, role_required
 from backend.email_service import deliver_otp
 from backend.security import create_otp_record
-from backend.services import create_notification, find_matching_mechanics
+from backend.services import (
+    create_notification,
+    find_matching_mechanics,
+    get_booking_required_skills,
+    validate_mechanic_assignment,
+)
 from backend.validators import (
     AVAILABILITY_STATUSES,
     SKILL_TAGS,
     VEHICLE_TYPES,
     WORKFLOW_STAGES,
     clean_text,
+    parse_non_negative_decimal,
     parse_non_negative_float,
     validate_email,
     validate_password,
@@ -25,15 +32,31 @@ from database.db import get_db
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
 ALLOWED_PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+MAX_PHOTO_BYTES = 2 * 1024 * 1024
+
+
+def _is_valid_image_header(header, ext):
+    """Check binary magic bytes match the claimed image extension."""
+    if ext in (".jpg", ".jpeg"):
+        return header.startswith(b"\xff\xd8\xff")
+    if ext == ".png":
+        return header.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext == ".webp":
+        return header[:4] == b"RIFF" and header[8:12] == b"WEBP"
+    return False
 
 
 def _save_mechanic_photo(file_storage):
-    """Save an optional uploaded mechanic profile photo and return relative static path."""
+    """Save an optional uploaded mechanic profile photo after validating type, signature, and size."""
     if not file_storage or not file_storage.filename:
         return ""
     filename = secure_filename(file_storage.filename)
     ext = os.path.splitext(filename)[1].lower()
     if ext not in ALLOWED_PHOTO_EXTS:
+        return None
+    data = file_storage.read(MAX_PHOTO_BYTES + 1)
+    file_storage.seek(0)
+    if not data or len(data) > MAX_PHOTO_BYTES or not _is_valid_image_header(data[:16], ext):
         return None
     upload_dir = os.path.join(BASE_DIR, "static", "uploads", "mechanics")
     os.makedirs(upload_dir, exist_ok=True)
@@ -326,18 +349,46 @@ def bookings():
         placeholders = ",".join("?" for _ in ids)
 
         bs_rows = db.execute(
-            f"SELECT booking_id, service_id FROM booking_services WHERE booking_id IN ({placeholders})",
+            f"""
+            SELECT bs.booking_id, bs.service_id, sc.estimated_price
+            FROM booking_services bs
+            JOIN service_catalogue sc ON bs.service_id = sc.id
+            WHERE bs.booking_id IN ({placeholders})
+            """,
             ids,
         ).fetchall()
         service_ids_by_booking = {}
+        service_estimate_by_booking = {}
         for bs in bs_rows:
             service_ids_by_booking.setdefault(bs["booking_id"], []).append(bs["service_id"])
+            service_estimate_by_booking[bs["booking_id"]] = (
+                service_estimate_by_booking.get(bs["booking_id"], Decimal("0.00"))
+                + Decimal(str(bs["estimated_price"] or 0))
+            ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
+        required_skills_by_booking = {}
         for row in booking_rows:
+            _, req_display = get_booking_required_skills(db, row["id"], row["service_type"])
+            required_skills_by_booking[row["id"]] = req_display
             if row["status"] in ("Booking Approved", "Mechanic Assigned"):
                 s_ids = service_ids_by_booking.get(row["id"], [])
+                if not s_ids and row["service_type"]:
+                    names = [n.strip() for n in row["service_type"].split(",") if n.strip()]
+                    if names:
+                        ph = ",".join("?" for _ in names)
+                        s_ids = [
+                            r["id"]
+                            for r in db.execute(
+                                f"SELECT id FROM service_catalogue WHERE name IN ({ph})",
+                                names,
+                            ).fetchall()
+                        ]
                 qualified_by_booking[row["id"]] = find_matching_mechanics(
-                    db, row["category_id"], s_ids
+                    db,
+                    row["category_id"],
+                    s_ids,
+                    preferred_date=row["preferred_date"],
+                    exclude_booking_id=row["id"],
                 )
 
         update_rows = db.execute(
@@ -366,11 +417,16 @@ def bookings():
         """
     ).fetchall()
 
+    service_estimate_by_booking = service_estimate_by_booking if booking_rows else {}
+    required_skills_by_booking = required_skills_by_booking if booking_rows else {}
+
     return render_template(
         "admin/bookings.html",
         bookings=booking_rows,
         mechanics=all_active_mechanics,
         qualified_by_booking=qualified_by_booking,
+        required_skills_by_booking=required_skills_by_booking,
+        service_estimate_by_booking=service_estimate_by_booking,
         updates_by_booking=updates_by_booking,
         status_filter=status_filter,
         all_statuses=WORKFLOW_STAGES + ["Booking Rejected"],
@@ -479,11 +535,11 @@ def reject_booking(booking_id):
 @admin_bp.route("/bookings/<int:booking_id>/assign", methods=["POST"])
 @role_required("admin")
 def assign_mechanic(booking_id):
-    """Assign an active, verified mechanic to an approved booking and notify customer."""
+    """Assign an eligible, verified, available mechanic with all required skills."""
     db = get_db()
     booking = db.execute(
         """
-        SELECT b.*, v.registration_number, v.brand, v.model
+        SELECT b.*, v.registration_number, v.brand, v.model, v.category_id
         FROM bookings b
         JOIN vehicles v ON b.vehicle_id = v.id
         WHERE b.id = ?
@@ -504,22 +560,9 @@ def assign_mechanic(booking_id):
     mechanic_id = request.form.get("mechanic_id", type=int)
     notes = clean_text(request.form.get("notes"))
 
-    mechanic = (
-        db.execute(
-            """
-            SELECT m.id, u.full_name, m.specialization
-            FROM mechanics m
-            JOIN users u ON m.user_id = u.id
-            WHERE m.id = ? AND u.is_active = 1 AND u.is_verified = 1
-            """,
-            (mechanic_id,),
-        ).fetchone()
-        if mechanic_id
-        else None
-    )
-
-    if mechanic is None:
-        flash("Please select a valid active and OTP-verified mechanic.", "danger")
+    mechanic, assign_err = validate_mechanic_assignment(db, booking, mechanic_id)
+    if assign_err:
+        flash(assign_err, "danger")
         return redirect(url_for("admin.bookings"))
 
     existing_assignment = db.execute(
@@ -1262,6 +1305,13 @@ def bills():
             v.brand,
             v.model,
             mu.full_name AS mechanic_name,
+            COALESCE(
+                (SELECT SUM(sc.estimated_price)
+                 FROM booking_services bs
+                 JOIN service_catalogue sc ON bs.service_id = sc.id
+                 WHERE bs.booking_id = b.id),
+                0
+            ) AS estimated_service_total,
             (SELECT su.repair_notes FROM service_updates su
              WHERE su.booking_id = b.id ORDER BY su.id DESC LIMIT 1) AS latest_note
         FROM bookings b
@@ -1276,20 +1326,23 @@ def bills():
         """
     ).fetchall()
 
-    total_revenue = sum(row["total_amount"] for row in bill_rows)
+    total_revenue = sum(
+        (Decimal(str(row["total_amount"])) for row in bill_rows),
+        Decimal("0.00"),
+    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     return render_template(
         "admin/bills.html",
         bills=bill_rows,
         ready_for_billing=ready_for_billing,
-        total_revenue=total_revenue,
+        total_revenue=float(total_revenue),
     )
 
 
 @admin_bp.route("/bookings/<int:booking_id>/generate-bill", methods=["POST"])
 @role_required("admin")
 def generate_bill(booking_id):
-    """Generate a service bill for a Completed booking and notify the customer."""
+    """Generate a service bill using exact Decimal calculations and notify the customer."""
     db = get_db()
     booking = db.execute(
         """
@@ -1317,35 +1370,55 @@ def generate_bill(booking_id):
         flash(f"A bill already exists for Booking #{booking_id}.", "info")
         return redirect(url_for("main.view_bill", bill_id=existing_bill["id"]))
 
-    labour_charges, err1 = parse_non_negative_float(
+    labour_dec, err1 = parse_non_negative_decimal(
         request.form.get("labour_charges"), "Labour charges"
     )
-    additional_charges, err2 = parse_non_negative_float(
+    service_dec, err2 = parse_non_negative_decimal(
+        request.form.get("service_charges"), "Service charges"
+    )
+    additional_dec, err3 = parse_non_negative_decimal(
         request.form.get("additional_charges"), "Additional service charges"
+    )
+    tax_rate_dec, err4 = parse_non_negative_decimal(
+        request.form.get("tax_rate"), "Tax percentage", max_value="100"
     )
     bill_notes = clean_text(request.form.get("bill_notes"))
 
-    if err1 or err2:
-        flash(err1 or err2, "danger")
+    if err1 or err2 or err3 or err4:
+        flash(err1 or err2 or err3 or err4, "danger")
         return redirect(url_for("admin.bills"))
 
-    total_amount = round(labour_charges + additional_charges, 2)
-    if total_amount <= 0:
+    subtotal = (labour_dec + service_dec + additional_dec).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    tax_amount = ((subtotal * tax_rate_dec) / Decimal("100")).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    total_dec = (subtotal + tax_amount).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    if total_dec <= Decimal("0.00"):
         flash("Total bill amount must be greater than zero.", "danger")
         return redirect(url_for("admin.bills"))
 
     cursor = db.execute(
         """
-        INSERT INTO bills (booking_id, customer_id, mechanic_id, labour_charges, additional_charges, total_amount, bill_notes, generated_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO bills (
+            booking_id, customer_id, mechanic_id,
+            labour_charges, service_charges, additional_charges,
+            tax_rate, tax_amount, total_amount, bill_notes, generated_by
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             booking_id,
             booking["customer_id"],
             booking["mechanic_id"],
-            labour_charges,
-            additional_charges,
-            total_amount,
+            float(labour_dec),
+            float(service_dec),
+            float(additional_dec),
+            float(tax_rate_dec),
+            float(tax_amount),
+            float(total_dec),
             bill_notes,
             g.current_user["id"],
         ),
@@ -1368,7 +1441,7 @@ def generate_bill(booking_id):
         (
             booking_id,
             g.current_user["id"],
-            f"Final bill #{bill_id} generated for Rs. {total_amount:.2f}.",
+            f"Final bill #{bill_id} generated for Rs. {total_dec:.2f}.",
         ),
     )
     create_notification(
@@ -1376,7 +1449,7 @@ def generate_bill(booking_id):
         booking["customer_id"],
         booking_id,
         "Bill Generated",
-        f"Invoice #INV-{bill_id:04d} (Rs. {total_amount:.2f}) for Booking #{booking_id} ({booking['registration_number']}) is ready to view and download.",
+        f"Invoice #INV-{bill_id:04d} (Rs. {total_dec:.2f}) for Booking #{booking_id} ({booking['registration_number']}) is ready to view and download.",
     )
     db.commit()
     flash(f"Bill #{bill_id} generated successfully for Booking #{booking_id}.", "success")

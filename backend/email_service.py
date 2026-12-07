@@ -77,21 +77,29 @@ def send_email(to_email, subject, body_text, body_html=None):
 
 def send_otp_email(to_email, full_name, otp_code, purpose, expiry_minutes=10):
     """Compose and deliver a 6-digit OTP verification email."""
-    role_label = "Mechanic" if purpose == "mechanic_registration" else "Customer"
-    subject = "AutoCare VSMS - Email Verification OTP"
+    if purpose == "password_reset":
+        subject = "AutoCare VSMS - Password Reset OTP"
+        intro_text = "Your 6-digit OTP to reset your AutoCare VSMS account password is:"
+        intro_html = "Use the following 6-digit OTP to reset your <strong>AutoCare VSMS</strong> account password:"
+    else:
+        role_label = "Mechanic" if purpose == "mechanic_registration" else "Customer"
+        subject = "AutoCare VSMS - Email Verification OTP"
+        intro_text = f"Your 6-digit verification OTP for your AutoCare VSMS {role_label} account is:"
+        intro_html = f"Use the following 6-digit OTP to verify your AutoCare VSMS <strong>{role_label}</strong> account:"
+
     body_text = (
         f"Hello {full_name},\n\n"
-        f"Your 6-digit verification OTP for your AutoCare VSMS {role_label} account is:\n\n"
+        f"{intro_text}\n\n"
         f"    {otp_code}\n\n"
         f"This OTP expires in {expiry_minutes} minutes and can only be used once.\n"
-        f"If you did not request this verification, please ignore this message.\n\n"
+        f"If you did not request this OTP, please ignore this message.\n\n"
         f"Regards,\nAutoCare VSMS Team"
     )
     body_html = f"""
     <div style="font-family:Segoe UI,Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:10px;">
-      <h2 style="color:#0b192c;margin-top:0;">AutoCare VSMS Email Verification</h2>
+      <h2 style="color:#0b192c;margin-top:0;">AutoCare VSMS Verification</h2>
       <p>Hello <strong>{full_name}</strong>,</p>
-      <p>Use the following 6-digit OTP to verify your AutoCare VSMS <strong>{role_label}</strong> account:</p>
+      <p>{intro_html}</p>
       <div style="background:#0b192c;color:#ffffff;font-size:28px;font-weight:800;letter-spacing:8px;text-align:center;padding:16px;border-radius:8px;margin:18px 0;">
         {otp_code}
       </div>
@@ -103,11 +111,12 @@ def send_otp_email(to_email, full_name, otp_code, purpose, expiry_minutes=10):
 
 
 def deliver_otp(to_email, full_name, otp_code, purpose, expiry_minutes=10):
-    """Deliver an OTP via configured SMTP, or return sandbox mode when enabled.
+    """Deliver an OTP via configured SMTP, or return sandbox mode when enabled in non-production.
 
     Returns (ok: bool, mode: 'smtp'|'sandbox'|'error', detail: str).
     """
-    sandbox_mode = str(current_app.config.get("OTP_SANDBOX_MODE", "auto")).lower()
+    is_prod = bool(current_app.config.get("IS_PRODUCTION", False))
+    sandbox_mode = "false" if is_prod else str(current_app.config.get("OTP_SANDBOX_MODE", "auto")).lower()
     has_mail_backend = is_smtp_configured() or callable(current_app.config.get("MAIL_SENDER"))
 
     if sandbox_mode == "true" or (sandbox_mode == "auto" and not has_mail_backend):

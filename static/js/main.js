@@ -168,4 +168,25 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     });
   });
+
+  // Prevent accidental double-submits and provide clear loading state on submit buttons
+  document.querySelectorAll("form").forEach((form) => {
+    form.addEventListener("submit", (e) => {
+      if (e.defaultPrevented) return;
+      const submitBtn = form.querySelector("button[type='submit']");
+      if (submitBtn && !submitBtn.disabled) {
+        submitBtn.dataset.originalText = submitBtn.textContent;
+        submitBtn.disabled = true;
+        submitBtn.style.opacity = "0.75";
+        submitBtn.textContent = "Processing...";
+        setTimeout(() => {
+          if (submitBtn.disabled) {
+            submitBtn.disabled = false;
+            submitBtn.style.opacity = "";
+            submitBtn.textContent = submitBtn.dataset.originalText || "Submit";
+          }
+        }, 8000);
+      }
+    });
+  });
 });

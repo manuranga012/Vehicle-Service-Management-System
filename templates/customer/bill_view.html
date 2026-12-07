@@ -85,6 +85,25 @@
       </tr>
     </thead>
     <tbody>
+      {% if services_list %}
+        <tr>
+          <td>
+            <strong>Service Package Charges</strong><br>
+            <small style="color: var(--text-muted);">
+              Services:
+              {% for s in services_list %}
+                {{ s.name }} (Est. Rs. {{ "%.2f"|format(s.estimated_price) }}){% if not loop.last %}, {% endif %}
+              {% endfor %}
+            </small>
+          </td>
+          <td style="text-align: right; font-weight: 600;">Rs. {{ "%.2f"|format(bill.service_charges or 0) }}</td>
+        </tr>
+      {% elif bill.service_charges %}
+        <tr>
+          <td><strong>Service Charges</strong></td>
+          <td style="text-align: right; font-weight: 600;">Rs. {{ "%.2f"|format(bill.service_charges) }}</td>
+        </tr>
+      {% endif %}
       <tr>
         <td>
           <strong>Labour Charges</strong><br>
@@ -99,6 +118,14 @@
         </td>
         <td style="text-align: right; font-weight: 600;">Rs. {{ "%.2f"|format(bill.additional_charges) }}</td>
       </tr>
+      {% if bill.tax_amount and bill.tax_amount > 0 %}
+        <tr>
+          <td>
+            <strong>Taxes ({{ "%.2f"|format(bill.tax_rate or 0) }}%)</strong>
+          </td>
+          <td style="text-align: right; font-weight: 600;">Rs. {{ "%.2f"|format(bill.tax_amount) }}</td>
+        </tr>
+      {% endif %}
       <tr class="invoice-total-row">
         <td>Total Payable Amount</td>
         <td style="text-align: right;">Rs. {{ "%.2f"|format(bill.total_amount) }}</td>

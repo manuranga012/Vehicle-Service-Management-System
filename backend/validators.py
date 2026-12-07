@@ -2,6 +2,7 @@
 
 import re
 from datetime import date
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 
 WORKFLOW_STAGES = [
@@ -129,18 +130,28 @@ def validate_future_or_today_date(date_str):
     return parsed.isoformat(), None
 
 
-def parse_non_negative_float(value, field_label):
-    """Parse a non-negative monetary amount."""
+def parse_non_negative_decimal(value, field_label, max_value=None):
+    """Parse a non-negative monetary amount using exact Decimal arithmetic (2 decimals)."""
     cleaned = clean_text(value)
     if cleaned == "":
-        return 0.0, None
+        return Decimal("0.00"), None
     try:
-        amount = float(cleaned)
-    except ValueError:
+        amount = Decimal(cleaned)
+    except (InvalidOperation, ValueError):
         return None, f"{field_label} must be a valid number."
-    if amount < 0:
+    if not amount.is_finite() or amount < Decimal("0"):
         return None, f"{field_label} cannot be negative."
-    return round(amount, 2), None
+    if max_value is not None and amount > Decimal(str(max_value)):
+        return None, f"{field_label} cannot exceed {max_value}."
+    return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), None
+
+
+def parse_non_negative_float(value, field_label):
+    """Parse a non-negative monetary amount rounded to 2 decimal places."""
+    dec_val, err = parse_non_negative_decimal(value, field_label)
+    if err:
+        return None, err
+    return float(dec_val), None
 
 
 def parse_rating_1_to_5(value, field_label):

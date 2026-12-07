@@ -1,5 +1,6 @@
 """Flask application entry point for the Vehicle Service Management System."""
 
+import warnings
 from flask import Flask, g, render_template
 
 from backend.auth import dashboard_endpoint_for_role, load_current_user
@@ -22,13 +23,34 @@ def create_app(test_config=None):
     if test_config:
         app.config.update(test_config)
 
+    if app.config.get("IS_PRODUCTION"):
+        app.config["DEBUG"] = False
+        app.config["OTP_SANDBOX_MODE"] = "false"
+        if app.config.get("SECRET_KEY") == "vsms-dev-secret-key-change-in-production":
+            raise RuntimeError(
+                "VSMS_SECRET_KEY must be set to a strong random secret when VSMS_ENV=production."
+            )
+    elif app.config.get("SECRET_KEY") == "vsms-dev-secret-key-change-in-production":
+        warnings.warn(
+            "Using development fallback SECRET_KEY. Set VSMS_SECRET_KEY in .env before deployment.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+
     # Ensure database schema, safe migrations, and seed data exist on startup
     initialize_database(db_path=app.config["DATABASE_PATH"])
 
-    # Register request hooks (CSRF validation & session user loading)
+    # Register request/response hooks
     app.before_request(validate_csrf_request)
     app.before_request(load_current_user)
     app.teardown_appcontext(close_db)
+
+    @app.after_request
+    def apply_security_headers(response):
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        return response
 
     # Register blueprints
     app.register_blueprint(main_bp)
@@ -89,4 +111,4 @@ app = create_app()
 
 
 if __name__ == "__main__":
-    app.run(debug=True, host="127.0.0.1", port=5000)
+    app.run(debug=app.config["DEBUG"], host="127.0.0.1", port=5000)

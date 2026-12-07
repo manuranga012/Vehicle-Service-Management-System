@@ -32,6 +32,7 @@ class TestVSMSUpgraded(unittest.TestCase):
                 "DATABASE_PATH": self.db_path,
                 "SECRET_KEY": "test-secret-key",
                 "CSRF_ENABLED": True,
+                "OTP_RESEND_COOLDOWN_SECONDS": 0,
                 "MAIL_SENDER": fake_mail_sender,
             }
         )
@@ -693,6 +694,287 @@ class TestVSMSUpgraded(unittest.TestCase):
         self.assertIn(b"autocare-logo.png", mech_dash.data)
         self.assertNotIn(b"brand-mark", mech_dash.data)
         self.logout()
+
+    def test_otp_resend_cooldown_and_otp_password_recovery(self):
+        self.app.config["OTP_RESEND_COOLDOWN_SECONDS"] = 60
+
+        # Step 1: Request password recovery OTP for verified customer Priya
+        req = self._post(
+            "/forgot-password",
+            {"email": "priya@example.com"},
+            form_page="/forgot-password",
+            follow_redirects=True,
+        )
+        self.assertIn(b"password recovery OTP has been sent", req.data)
+        otp1 = self._extract_last_otp("priya@example.com")
+        self.assertIsNotNone(otp1)
+
+        # Immediate resend must be blocked by 60s cooldown
+        cool = self._post(
+            "/resend-reset-otp",
+            {"email": "priya@example.com"},
+            form_page="/reset-password",
+            follow_redirects=True,
+        )
+        self.assertIn(b"Please wait", cool.data)
+
+        # Wrong OTP is rejected and decrements attempts
+        bad_reset = self._post(
+            "/reset-password",
+            {
+                "email": "priya@example.com",
+                "otp": "000000",
+                "new_password": "PriyaNew@99",
+                "confirm_password": "PriyaNew@99",
+            },
+            form_page="/reset-password",
+            follow_redirects=True,
+        )
+        self.assertIn(b"Incorrect OTP", bad_reset.data)
+
+        # Valid recovery OTP resets password
+        ok_reset = self._post(
+            "/reset-password",
+            {
+                "email": "priya@example.com",
+                "otp": otp1,
+                "new_password": "PriyaNew@99",
+                "confirm_password": "PriyaNew@99",
+            },
+            form_page="/reset-password",
+            follow_redirects=True,
+        )
+        self.assertIn(b"Password reset successfully", ok_reset.data)
+
+        # Used OTP cannot be reused
+        reuse_reset = self._post(
+            "/reset-password",
+            {
+                "email": "priya@example.com",
+                "otp": otp1,
+                "new_password": "PriyaReuse@1",
+                "confirm_password": "PriyaReuse@1",
+            },
+            form_page="/reset-password",
+            follow_redirects=True,
+        )
+        self.assertIn(b"No active OTP found", reuse_reset.data)
+
+        # Log in with new password succeeds
+        login_ok = self.login("priya@example.com", "PriyaNew@99", follow_redirects=True)
+        self.assertIn(b"Customer Dashboard", login_ok.data)
+        self.logout()
+
+    def test_strict_mechanic_assignment_skills_availability_and_conflicts(self):
+        # Create a booking requiring TWO skills (EV Battery + AC Service) on Electric Four Wheeler
+        self.login("priya@example.com", "Cust@123")
+        conn = create_connection(self.db_path)
+        ev4_id = conn.execute(
+            "SELECT id FROM vehicles WHERE registration_number = 'KA05CD9034'"
+        ).fetchone()["id"]
+        ev4_cat_id = conn.execute(
+            "SELECT category_id FROM vehicles WHERE id = ?", (ev4_id,)
+        ).fetchone()["category_id"]
+        ev_batt_svc = conn.execute(
+            "SELECT id FROM service_catalogue WHERE name = 'Battery Health Diagnostics'"
+        ).fetchone()["id"]
+        ev_ac_svc = conn.execute(
+            "SELECT id FROM service_catalogue WHERE name = 'AC System Check'"
+        ).fetchone()["id"]
+        rajesh_mech_id = conn.execute(
+            "SELECT m.id FROM mechanics m JOIN users u ON m.user_id = u.id WHERE u.email = 'rajesh.mechanic@vsms.com'"
+        ).fetchone()["id"]
+        anita_mech_id = conn.execute(
+            "SELECT m.id FROM mechanics m JOIN users u ON m.user_id = u.id WHERE u.email = 'anita.mechanic@vsms.com'"
+        ).fetchone()["id"]
+        conn.close()
+
+        target_date = (date.today() + timedelta(days=5)).isoformat()
+        self._post(
+            "/customer/book-service",
+            {
+                "vehicle_id": str(ev4_id),
+                "service_ids": [str(ev_batt_svc), str(ev_ac_svc)],
+                "preferred_date": target_date,
+                "issue_description": "EV battery & AC check",
+            },
+            form_page="/customer/book-service",
+        )
+        # Create a second booking on the SAME date to test conflict prevention
+        self._post(
+            "/customer/book-service",
+            {
+                "vehicle_id": str(ev4_id),
+                "service_ids": [str(ev_batt_svc)],
+                "preferred_date": target_date,
+                "issue_description": "Second EV check same date",
+            },
+            form_page="/customer/book-service",
+        )
+        self.logout()
+
+        conn = create_connection(self.db_path)
+        new_bookings = conn.execute(
+            "SELECT id FROM bookings WHERE preferred_date = ? ORDER BY id ASC",
+            (target_date,),
+        ).fetchall()
+        b_one, b_two = new_bookings[0]["id"], new_bookings[1]["id"]
+        conn.close()
+
+        self.login("admin@vsms.com", "Admin@123")
+        self._post(f"/admin/bookings/{b_one}/approve", form_page="/admin/bookings")
+        self._post(f"/admin/bookings/{b_two}/approve", form_page="/admin/bookings")
+
+        # 1. Add a partial-skill EV mechanic (has EV Battery ONLY, missing AC Service)
+        self._post(
+            "/admin/mechanics/add",
+            {
+                "full_name": "Partial Skill EV",
+                "email": "partial.ev@vsms.com",
+                "phone": "9845001122",
+                "experience_years": "5",
+                "availability_status": "Available",
+                "category_ids": [str(ev4_cat_id)],
+                "skills": ["EV Battery"],
+                "password": "Password@1",
+            },
+            form_page="/admin/mechanics",
+        )
+        partial_otp = self._extract_last_otp("partial.ev@vsms.com")
+        conn = create_connection(self.db_path)
+        partial_mech_id = conn.execute(
+            "SELECT m.id FROM mechanics m JOIN users u ON m.user_id = u.id WHERE u.email = 'partial.ev@vsms.com'"
+        ).fetchone()["id"]
+        conn.close()
+
+        # Unverified mechanic must be blocked
+        unver_assign = self._post(
+            f"/admin/bookings/{b_one}/assign",
+            {"mechanic_id": str(partial_mech_id)},
+            form_page="/admin/bookings",
+            follow_redirects=True,
+        )
+        self.assertIn(b"not completed OTP verification", unver_assign.data)
+
+        # Verify partial mechanic, then confirm incomplete skill match is STILL blocked
+        self.logout()
+        self._post(
+            "/verify-otp",
+            {"email": "partial.ev@vsms.com", "otp": partial_otp},
+            form_page="/verify-otp",
+        )
+        self.login("admin@vsms.com", "Admin@123")
+
+        partial_assign = self._post(
+            f"/admin/bookings/{b_one}/assign",
+            {"mechanic_id": str(partial_mech_id)},
+            form_page="/admin/bookings",
+            follow_redirects=True,
+        )
+        self.assertIn(b"missing required skill(s): AC Service", partial_assign.data)
+
+        # 2. Busy / wrong-category mechanic (Rajesh) must be blocked
+        busy_assign = self._post(
+            f"/admin/bookings/{b_one}/assign",
+            {"mechanic_id": str(rajesh_mech_id)},
+            form_page="/admin/bookings",
+            follow_redirects=True,
+        )
+        self.assertIn(b"currently Busy", busy_assign.data)
+
+        # 3. Eligible mechanic (Anita) succeeds on b_one
+        ok_assign = self._post(
+            f"/admin/bookings/{b_one}/assign",
+            {"mechanic_id": str(anita_mech_id)},
+            form_page="/admin/bookings",
+            follow_redirects=True,
+        )
+        self.assertIn(b"Anita Deshmukh assigned", ok_assign.data)
+
+        # 4. Conflicting same-date assignment for Anita on b_two must be blocked
+        conflict_assign = self._post(
+            f"/admin/bookings/{b_two}/assign",
+            {"mechanic_id": str(anita_mech_id)},
+            form_page="/admin/bookings",
+            follow_redirects=True,
+        )
+        self.assertIn(b"already assigned to another active job", conflict_assign.data)
+        self.logout()
+
+    def test_decimal_billing_dedup_notifications_upload_validation_and_prod_guard(self):
+        from io import BytesIO
+        from backend.services import create_notification
+
+        # 1. Notification deduplication prevents duplicate inserts within 2 minutes
+        conn = create_connection(self.db_path)
+        cust_id = conn.execute("SELECT id FROM users WHERE email = 'priya@example.com'").fetchone()["id"]
+        before_cnt = conn.execute("SELECT COUNT(*) FROM notifications WHERE user_id = ?", (cust_id,)).fetchone()[0]
+        with self.app.app_context():
+            create_notification(conn, cust_id, None, "Test Event", "Same message", send_mail=False)
+            create_notification(conn, cust_id, None, "Test Event", "Same message", send_mail=False)
+            conn.commit()
+        after_cnt = conn.execute("SELECT COUNT(*) FROM notifications WHERE user_id = ?", (cust_id,)).fetchone()[0]
+        conn.close()
+        self.assertEqual(after_cnt - before_cnt, 1)
+
+        # 2. Decimal billing with service + labour + additional + tax_rate on Booking #2 (Completed)
+        self.login("admin@vsms.com", "Admin@123")
+        conn = create_connection(self.db_path)
+        b2_id = conn.execute("SELECT id FROM bookings WHERE status = 'Completed' LIMIT 1").fetchone()["id"]
+        conn.close()
+
+        bill_csrf = self._csrf_for("/admin/bills")
+        bill_res = self._post(
+            f"/admin/bookings/{b2_id}/generate-bill",
+            {
+                "service_charges": "3200.00",
+                "labour_charges": "800.00",
+                "additional_charges": "150.55",
+                "tax_rate": "18",
+                "bill_notes": "Exact Decimal billing check",
+            },
+            form_page="/admin/bills",
+            follow_redirects=True,
+        )
+        # subtotal = 4150.55; 18% tax = 747.099 -> 747.10; total = 4897.65
+        self.assertIn(b"4897.65", bill_res.data)
+        self.assertIn(b"747.10", bill_res.data)
+
+        # Duplicate bill generation for same booking prevented
+        dup_bill = self.client.post(
+            f"/admin/bookings/{b2_id}/generate-bill",
+            data={"csrf_token": bill_csrf, "labour_charges": "100", "additional_charges": "0"},
+            follow_redirects=True,
+        )
+        self.assertIn(b"Completed", dup_bill.data)
+
+        # 3. Malicious fake-JPG upload rejected by magic-byte validator
+        csrf = self._csrf_for("/admin/mechanics")
+        bad_upload = self.client.post(
+            "/admin/mechanics/add",
+            data={
+                "csrf_token": csrf,
+                "full_name": "Fake Photo Mech",
+                "email": "fakephoto@vsms.com",
+                "phone": "9845003344",
+                "password": "Password@1",
+                "profile_photo": (BytesIO(b"not-actually-a-jpg-file"), "evil.jpg"),
+            },
+            content_type="multipart/form-data",
+            follow_redirects=True,
+        )
+        self.assertIn(b"Profile photo must be JPG, PNG, or WEBP", bad_upload.data)
+        self.logout()
+
+        # 4. Production mode rejects weak default SECRET_KEY
+        with self.assertRaises(RuntimeError):
+            create_app(
+                {
+                    "IS_PRODUCTION": True,
+                    "SECRET_KEY": "vsms-dev-secret-key-change-in-production",
+                    "DATABASE_PATH": self.db_path,
+                }
+            )
 
     def test_real_smtp_delivery_paths_and_dotenv_loader(self):
         import smtplib

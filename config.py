@@ -39,18 +39,28 @@ def _env_first(*keys, default=""):
 class Config:
     """Base Flask configuration loaded from environment variables (and optional .env)."""
 
+    APP_ENV = _env_first("VSMS_ENV", "FLASK_ENV", default="development").lower()
+    IS_PRODUCTION = APP_ENV == "production"
+    DEBUG = (not IS_PRODUCTION) and (_env_first("VSMS_DEBUG", default="false").lower() == "true")
+
     SECRET_KEY = _env_first("VSMS_SECRET_KEY", "SECRET_KEY", default="vsms-dev-secret-key-change-in-production")
     DATABASE_PATH = _env_first("VSMS_DB_PATH", default=os.path.join(BASE_DIR, "database", "vsms.db"))
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
+    SESSION_COOKIE_SECURE = _env_first("VSMS_SESSION_COOKIE_SECURE", default="false").lower() == "true"
     PERMANENT_SESSION_LIFETIME_MINUTES = 120
     CSRF_ENABLED = _env_first("VSMS_CSRF_ENABLED", default="true").lower() == "true"
 
     # OTP settings
     OTP_EXPIRY_MINUTES = int(_env_first("VSMS_OTP_EXPIRY_MINUTES", default="10"))
     OTP_MAX_ATTEMPTS = int(_env_first("VSMS_OTP_MAX_ATTEMPTS", default="5"))
-    # 'auto' = use sandbox OTP banner when SMTP is not configured; 'true' = force sandbox; 'false' = require SMTP
-    OTP_SANDBOX_MODE = _env_first("VSMS_OTP_SANDBOX", default="auto").lower()
+    OTP_RESEND_COOLDOWN_SECONDS = int(_env_first("VSMS_OTP_RESEND_COOLDOWN", default="60"))
+    # Never expose sandbox OTPs in production mode
+    OTP_SANDBOX_MODE = (
+        "false"
+        if IS_PRODUCTION
+        else _env_first("VSMS_OTP_SANDBOX", default="auto").lower()
+    )
 
     # SMTP email configuration (never store real passwords in source code)
     SMTP_HOST = _env_first("VSMS_SMTP_HOST", "SMTP_HOST", "MAIL_SERVER", default="")

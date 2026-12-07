@@ -49,6 +49,47 @@ def _apply_safe_migrations(conn):
             "ALTER TABLE bookings ADD COLUMN preferred_mechanic_id INTEGER REFERENCES mechanics(id)"
         )
 
+    bill_cols = _existing_columns(conn, "bills")
+    if "service_charges" not in bill_cols:
+        conn.execute("ALTER TABLE bills ADD COLUMN service_charges REAL NOT NULL DEFAULT 0")
+    if "tax_rate" not in bill_cols:
+        conn.execute("ALTER TABLE bills ADD COLUMN tax_rate REAL NOT NULL DEFAULT 0")
+    if "tax_amount" not in bill_cols:
+        conn.execute("ALTER TABLE bills ADD COLUMN tax_amount REAL NOT NULL DEFAULT 0")
+
+    # Migrate otp_verifications CHECK constraint to allow 'password_reset' while preserving rows
+    otp_ddl_row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'otp_verifications'"
+    ).fetchone()
+    if otp_ddl_row and "password_reset" not in (otp_ddl_row["sql"] or ""):
+        conn.execute("DROP TABLE IF EXISTS otp_verifications_legacy")
+        conn.execute("ALTER TABLE otp_verifications RENAME TO otp_verifications_legacy")
+        conn.execute(
+            """
+            CREATE TABLE otp_verifications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                email TEXT NOT NULL,
+                purpose TEXT NOT NULL CHECK (purpose IN ('customer_registration', 'mechanic_registration', 'password_reset')),
+                otp_hash TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                max_attempts INTEGER NOT NULL DEFAULT 5,
+                is_used INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO otp_verifications (id, user_id, email, purpose, otp_hash, expires_at, attempts, max_attempts, is_used, created_at)
+            SELECT id, user_id, email, purpose, otp_hash, expires_at, attempts, max_attempts, is_used, created_at
+            FROM otp_verifications_legacy
+            """
+        )
+        conn.execute("DROP TABLE otp_verifications_legacy")
+
 
 def seed_vehicle_categories_and_services(conn):
     """Ensure standard vehicle categories and compatible service catalogue exist."""

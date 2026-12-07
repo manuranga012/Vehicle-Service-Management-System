@@ -75,20 +75,28 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
-  // Live total preview on billing forms
+  // Live total preview on billing forms (service + labour + additional + tax)
   document.querySelectorAll("[data-bill-form]").forEach((form) => {
     const labourInput = form.querySelector("input[name='labour_charges']");
+    const serviceInput = form.querySelector("input[name='service_charges']");
     const extraInput = form.querySelector("input[name='additional_charges']");
+    const taxInput = form.querySelector("input[name='tax_rate']");
     const totalOut = form.querySelector("[data-bill-total]");
     if (!labourInput || !extraInput || !totalOut) return;
 
     const recalc = () => {
-      const labour = parseFloat(labourInput.value) || 0;
-      const extra = parseFloat(extraInput.value) || 0;
-      totalOut.textContent = (Math.max(0, labour) + Math.max(0, extra)).toFixed(2);
+      const labour = Math.max(0, parseFloat(labourInput.value) || 0);
+      const service = Math.max(0, parseFloat(serviceInput ? serviceInput.value : 0) || 0);
+      const extra = Math.max(0, parseFloat(extraInput.value) || 0);
+      const taxRate = Math.min(100, Math.max(0, parseFloat(taxInput ? taxInput.value : 0) || 0));
+      const subtotal = labour + service + extra;
+      const tax = (subtotal * taxRate) / 100;
+      totalOut.textContent = (subtotal + tax).toFixed(2);
     };
     labourInput.addEventListener("input", recalc);
+    if (serviceInput) serviceInput.addEventListener("input", recalc);
     extraInput.addEventListener("input", recalc);
+    if (taxInput) taxInput.addEventListener("input", recalc);
     recalc();
   });
 
@@ -208,7 +216,11 @@ document.addEventListener("DOMContentLoaded", () => {
       const checkedIds = Array.from(
         servicesContainer.querySelectorAll("input[name='service_ids']:checked")
       ).map((cb) => cb.value);
-      const query = checkedIds.length ? `?service_ids=${encodeURIComponent(checkedIds.join(","))}` : "";
+      const dateInput = document.getElementById("bookDate");
+      const params = new URLSearchParams();
+      if (checkedIds.length) params.set("service_ids", checkedIds.join(","));
+      if (dateInput && dateInput.value) params.set("preferred_date", dateInput.value);
+      const query = params.toString() ? `?${params.toString()}` : "";
       try {
         const res = await fetch(`/customer/api/vehicle-services/${vehicleId}${query}`);
         if (!res.ok) return;
@@ -276,6 +288,13 @@ document.addEventListener("DOMContentLoaded", () => {
     bookVehicleSelect.addEventListener("change", () => {
       loadVehicleCompatibility(bookVehicleSelect.value);
     });
+
+    const bookDateInput = document.getElementById("bookDate");
+    if (bookDateInput) {
+      bookDateInput.addEventListener("change", () => {
+        if (bookVehicleSelect.value) refreshMechanicsOnly(bookVehicleSelect.value);
+      });
+    }
 
     servicesContainer.querySelectorAll("input[name='service_ids']").forEach((cb) => {
       cb.addEventListener("change", () => refreshMechanicsOnly(bookVehicleSelect.value));

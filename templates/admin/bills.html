@@ -44,12 +44,20 @@
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="meta-grid">
               <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label">Service Charges (Rs.)</label>
+                <input type="number" step="0.01" min="0" name="service_charges" class="form-control" value="{{ '%.2f'|format(job.estimated_service_total or 0) }}" required>
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
                 <label class="form-label">Labour Charges (Rs.) *</label>
                 <input type="number" step="0.01" min="0" name="labour_charges" class="form-control" placeholder="1200.00" required>
               </div>
               <div class="form-group" style="margin-bottom: 0;">
-                <label class="form-label">Additional Service Charges (Rs.) *</label>
+                <label class="form-label">Additional / Parts (Rs.)</label>
                 <input type="number" step="0.01" min="0" name="additional_charges" class="form-control" value="0.00" required>
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label">Tax (%)</label>
+                <input type="number" step="0.01" min="0" max="100" name="tax_rate" class="form-control" value="0.00" required>
               </div>
               <div class="form-group" style="margin-bottom: 0;">
                 <label class="form-label">Billing Remarks</label>
@@ -86,8 +94,8 @@
             <th>Customer</th>
             <th>Vehicle</th>
             <th>Service &amp; Mechanic</th>
-            <th>Labour</th>
-            <th>Additional</th>
+            <th>Service + Labour</th>
+            <th>Extra / Tax</th>
             <th>Total</th>
             <th>Date</th>
             <th>Invoice</th>
@@ -110,8 +118,14 @@
                 {{ bi.service_type }}<br>
                 <small style="color: var(--text-muted);">{{ bi.mechanic_name or 'N/A' }}</small>
               </td>
-              <td>Rs. {{ "%.2f"|format(bi.labour_charges) }}</td>
-              <td>Rs. {{ "%.2f"|format(bi.additional_charges) }}</td>
+              <td>
+                Svc: Rs. {{ "%.2f"|format(bi.service_charges or 0) }}<br>
+                <small style="color: var(--text-muted);">Labour: Rs. {{ "%.2f"|format(bi.labour_charges) }}</small>
+              </td>
+              <td>
+                Rs. {{ "%.2f"|format(bi.additional_charges) }}
+                {% if bi.tax_amount %}<br><small style="color: var(--text-muted);">Tax ({{ "%.2f"|format(bi.tax_rate or 0) }}%): Rs. {{ "%.2f"|format(bi.tax_amount) }}</small>{% endif %}
+              </td>
               <td><strong>Rs. {{ "%.2f"|format(bi.total_amount) }}</strong></td>
               <td>{{ bi.generated_at }}</td>
               <td>

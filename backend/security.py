@@ -40,11 +40,46 @@ def generate_otp_code():
     return f"{secrets.randbelow(900000) + 100000:06d}"
 
 
+def check_resend_cooldown(db, user_id, purpose, cooldown_seconds=60):
+    """Enforce resend cooldown between consecutive OTP requests.
+
+    Returns (allowed: bool, remaining_seconds: int).
+    """
+    if not cooldown_seconds or cooldown_seconds <= 0:
+        return True, 0
+
+    latest = db.execute(
+        """
+        SELECT created_at FROM otp_verifications
+        WHERE user_id = ? AND purpose = ?
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        (user_id, purpose),
+    ).fetchone()
+
+    if latest is None or not latest["created_at"]:
+        return True, 0
+
+    try:
+        created_dt = datetime.strptime(latest["created_at"], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return True, 0
+
+    elapsed = (datetime.now() - created_dt).total_seconds()
+    if elapsed < cooldown_seconds:
+        remaining = max(1, int(cooldown_seconds - elapsed))
+        return False, remaining
+    return True, 0
+
+
 def create_otp_record(db, user_id, email, purpose, expiry_minutes=10, max_attempts=5):
     """Invalidate prior active OTPs for user/purpose and store a new hashed OTP."""
     otp_code = generate_otp_code()
     otp_hash = generate_password_hash(otp_code)
-    expires_at = (datetime.now() + timedelta(minutes=expiry_minutes)).strftime(
+    now_dt = datetime.now()
+    created_at = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+    expires_at = (now_dt + timedelta(minutes=expiry_minutes)).strftime(
         "%Y-%m-%d %H:%M:%S"
     )
 
@@ -58,15 +93,15 @@ def create_otp_record(db, user_id, email, purpose, expiry_minutes=10, max_attemp
     )
     cursor = db.execute(
         """
-        INSERT INTO otp_verifications (user_id, email, purpose, otp_hash, expires_at, attempts, max_attempts, is_used)
-        VALUES (?, ?, ?, ?, ?, 0, ?, 0)
+        INSERT INTO otp_verifications (user_id, email, purpose, otp_hash, expires_at, attempts, max_attempts, is_used, created_at)
+        VALUES (?, ?, ?, ?, ?, 0, ?, 0, ?)
         """,
-        (user_id, email, purpose, otp_hash, expires_at, max_attempts),
+        (user_id, email, purpose, otp_hash, expires_at, max_attempts, created_at),
     )
     return cursor.lastrowid, otp_code, expires_at
 
 
-def verify_otp_record(db, user_id, purpose, submitted_otp):
+def verify_otp_record(db, user_id, purpose, submitted_otp, activate_user=True):
     """Verify submitted OTP against latest unused hashed OTP, enforcing expiry and attempt limits."""
     cleaned_otp = (submitted_otp or "").strip()
     if len(cleaned_otp) != 6 or not cleaned_otp.isdigit():
@@ -110,6 +145,7 @@ def verify_otp_record(db, user_id, purpose, submitted_otp):
         return False, f"Incorrect OTP. {remaining} attempt(s) remaining."
 
     db.execute("UPDATE otp_verifications SET is_used = 1 WHERE id = ?", (record["id"],))
-    db.execute("UPDATE users SET is_verified = 1 WHERE id = ?", (user_id,))
+    if activate_user:
+        db.execute("UPDATE users SET is_verified = 1 WHERE id = ?", (user_id,))
     db.commit()
-    return True, "Email verified successfully."
+    return True, "OTP verified successfully."

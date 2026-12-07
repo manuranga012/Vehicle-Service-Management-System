@@ -377,8 +377,11 @@ def api_vehicle_services(vehicle_id):
     services = get_compatible_services_for_category(db, vehicle["category_id"])
 
     raw_service_ids = request.args.get("service_ids", "")
+    preferred_date = clean_text(request.args.get("preferred_date"))
     selected_ids = [s.strip() for s in raw_service_ids.split(",") if s.strip()]
-    matched_mechanics = find_matching_mechanics(db, vehicle["category_id"], selected_ids)
+    matched_mechanics = find_matching_mechanics(
+        db, vehicle["category_id"], selected_ids, preferred_date=preferred_date or None
+    )
 
     return jsonify(
         {
@@ -465,7 +468,10 @@ def book_service():
                     qualified_ids = {
                         m["id"]
                         for m in find_matching_mechanics(
-                            db, vehicle["category_id"], [s["id"] for s in valid_services]
+                            db,
+                            vehicle["category_id"],
+                            [s["id"] for s in valid_services],
+                            preferred_date=valid_date,
                         )
                     }
                     if preferred_mechanic_id not in qualified_ids:

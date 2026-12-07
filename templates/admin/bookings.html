@@ -84,58 +84,57 @@
           </div>
         {% elif b.status in ('Booking Approved', 'Mechanic Assigned') %}
           {% set qualified = qualified_by_booking.get(b.id, []) %}
+          {% set req_skills = required_skills_by_booking.get(b.id, []) %}
+          {% if req_skills %}
+            <div style="font-size:0.8rem; color:var(--text-muted); margin-bottom:0.5rem;">
+              <strong>Required Skills for Assignment:</strong>
+              {% for sk in req_skills %}<span class="skill-chip">{{ sk }}</span>{% endfor %}
+            </div>
+          {% endif %}
           {% if qualified %}
             <div style="margin-bottom:0.65rem; font-size:0.84rem;">
-              <strong style="color:var(--navy-900);">Recommended Qualified Mechanics (Sorted by Experience &amp; Rating):</strong>
+              <strong style="color:var(--navy-900);">Eligible Mechanics (Active, OTP-Verified, Available, Full Skill &amp; Category Match, No Schedule Conflict):</strong>
               <div class="mech-match-grid" style="margin-top:0.45rem;">
                 {% for qm in qualified[:3] %}
                   <div class="mech-match-card" style="background:#ffffff;">
                     <div>
                       <strong>{{ qm.full_name }}</strong>
-                      <span class="status-badge {% if qm.availability_status == 'Available' %}status-completed{% else %}status-requested{% endif %}" style="font-size:0.7rem;">{{ qm.availability_status }}</span>
+                      <span class="status-badge status-completed" style="font-size:0.7rem;">Eligible &bull; {{ qm.availability_status }}</span>
                     </div>
                     <div style="font-size:0.78rem; color:var(--text-muted);">
                       {{ qm.experience_years }} yrs exp &bull;
                       <span class="star-rating">&#9733; {{ qm.avg_rating if qm.rating_count > 0 else 'New' }}</span> &bull;
                       {{ qm.completed_jobs }} done
                     </div>
-                    <div style="font-size:0.76rem; color:var(--text-muted);">Skills: {{ qm.skills }}</div>
+                    <div style="font-size:0.76rem; color:var(--text-muted);">
+                      <strong>Skills:</strong> {{ qm.skills }}<br>
+                      <strong>Categories:</strong> {{ qm.categories_handled }}
+                    </div>
                   </div>
                 {% endfor %}
               </div>
             </div>
-          {% else %}
-            <div class="alert alert-warning" style="margin-bottom:0.65rem;">
-              <span>No qualified mechanic with matching experience/category is currently available for this request. You may update mechanic skills under Manage Mechanics or assign manually below.</span>
-            </div>
-          {% endif %}
 
-          <form method="POST" action="{{ url_for('admin.assign_mechanic', booking_id=b.id) }}" style="display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; width: 100%;">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <select name="mechanic_id" class="form-control" style="max-width: 340px;" required>
-              <option value="">-- Select Mechanic --</option>
-              {% if qualified %}
-                <optgroup label="Recommended Qualified Mechanics">
-                  {% for m in qualified %}
-                    <option value="{{ m.id }}" {% if b.assigned_mechanic_id == m.id or (not b.assigned_mechanic_id and b.preferred_mechanic_id == m.id) %}selected{% endif %}>
-                      {{ m.full_name }} ({{ m.experience_years }} yrs &bull; {{ ('★' ~ m.avg_rating) if m.rating_count > 0 else 'New' }} &bull; {{ m.availability_status }})
-                    </option>
-                  {% endfor %}
-                </optgroup>
-              {% endif %}
-              <optgroup label="All Active &amp; Verified Mechanics">
-                {% for m in mechanics %}
-                  <option value="{{ m.id }}" {% if b.assigned_mechanic_id == m.id %}selected{% endif %}>
-                    {{ m.full_name }} ({{ m.specialization }} &bull; {{ m.active_jobs }} active)
+            <form method="POST" action="{{ url_for('admin.assign_mechanic', booking_id=b.id) }}" style="display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; width: 100%;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <select name="mechanic_id" class="form-control" style="max-width: 360px;" required>
+                <option value="">-- Select Eligible Mechanic --</option>
+                {% for m in qualified %}
+                  <option value="{{ m.id }}" {% if b.assigned_mechanic_id == m.id or (not b.assigned_mechanic_id and b.preferred_mechanic_id == m.id) %}selected{% endif %}>
+                    {{ m.full_name }} ({{ m.experience_years }} yrs &bull; {{ ('★' ~ m.avg_rating) if m.rating_count > 0 else 'New' }} &bull; Full Skill Match)
                   </option>
                 {% endfor %}
-              </optgroup>
-            </select>
-            <input type="text" name="notes" class="form-control" style="max-width: 260px;" placeholder="Assignment instructions (optional)" value="{{ b.assignment_notes or '' }}">
-            <button type="submit" class="btn btn-primary btn-sm">
-              {{ 'Reassign Mechanic' if b.status == 'Mechanic Assigned' else 'Assign Mechanic' }}
-            </button>
-          </form>
+              </select>
+              <input type="text" name="notes" class="form-control" style="max-width: 260px;" placeholder="Assignment instructions (optional)" value="{{ b.assignment_notes or '' }}">
+              <button type="submit" class="btn btn-primary btn-sm">
+                {{ 'Reassign Mechanic' if b.status == 'Mechanic Assigned' else 'Assign Mechanic' }}
+              </button>
+            </form>
+          {% else %}
+            <div class="alert alert-warning" style="margin-bottom:0;">
+              <span>No eligible mechanic is currently available who handles <strong>{{ b.category_display or b.vehicle_type }}</strong>, possesses all required skills ({{ req_skills|join(', ') or 'General' }}), is OTP-verified &amp; Available, and has no conflicting job on {{ b.preferred_date }}. Update mechanic availability or skills under <a href="{{ url_for('admin.mechanics') }}" style="text-decoration:underline; font-weight:700;">Manage Mechanics</a>.</span>
+            </div>
+          {% endif %}
         {% elif b.status == 'Completed' %}
           <button type="button" class="btn btn-accent btn-sm" data-open-modal="billModal{{ b.id }}">
             Generate Service Bill
@@ -217,13 +216,25 @@
             </p>
             <form method="POST" action="{{ url_for('admin.generate_bill', booking_id=b.id) }}" data-bill-form="true">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <div class="form-group">
-                <label class="form-label">Labour Charges (Rs.) *</label>
-                <input type="number" step="0.01" min="0" name="labour_charges" class="form-control" placeholder="e.g., 1200.00" required>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label class="form-label">Service Charges (Rs.)</label>
+                  <input type="number" step="0.01" min="0" name="service_charges" class="form-control" value="{{ '%.2f'|format(service_estimate_by_booking.get(b.id, 0)) }}" required>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Labour Charges (Rs.) *</label>
+                  <input type="number" step="0.01" min="0" name="labour_charges" class="form-control" placeholder="e.g., 1200.00" required>
+                </div>
               </div>
-              <div class="form-group">
-                <label class="form-label">Additional Service Charges (Rs.) *</label>
-                <input type="number" step="0.01" min="0" name="additional_charges" class="form-control" value="0.00" required>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label class="form-label">Additional / Parts Charges (Rs.)</label>
+                  <input type="number" step="0.01" min="0" name="additional_charges" class="form-control" value="0.00" required>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Tax Rate (%)</label>
+                  <input type="number" step="0.01" min="0" max="100" name="tax_rate" class="form-control" value="0.00" required>
+                </div>
               </div>
               <div class="form-group">
                 <label class="form-label">Billing Notes / Parts Summary</label>
