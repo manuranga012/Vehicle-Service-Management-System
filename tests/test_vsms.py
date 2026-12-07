@@ -45,6 +45,8 @@ class TestVSMSUpgraded(unittest.TestCase):
         res = self.client.get(path)
         match = re.search(rb'name="csrf_token"\s+value="([^"]+)"', res.data)
         if not match:
+            match = re.search(rb'<meta name="csrf-token" content="([^"]+)"', res.data)
+        if not match:
             raise AssertionError(f"CSRF token not found on {path}")
         return match.group(1).decode("utf-8")
 
