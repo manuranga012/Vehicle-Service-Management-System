@@ -1,6 +1,23 @@
 """Domain services: notifications, vehicle-service compatibility, and mechanic skill matching."""
 
+import re
+
 from backend.email_service import send_notification_email
+
+
+def normalize_token(text):
+    """Normalize whitespace, dashes, and case without conflating distinct categories or skills."""
+    cleaned = (text or "").replace("\u2013", "-").replace("\u2014", "-")
+    return re.sub(r"\s+", " ", cleaned).strip().lower()
+
+
+def parse_skill_set(skills_str):
+    """Parse comma-separated mechanic skills into a set of normalized tokens."""
+    return {
+        normalize_token(part)
+        for part in (skills_str or "").split(",")
+        if normalize_token(part)
+    }
 
 
 def create_notification(db, user_id, booking_id, title, message, send_mail=True):
@@ -94,7 +111,7 @@ def validate_booking_services(db, category_id, service_ids):
 
 
 def get_booking_required_skills(db, booking_id, fallback_service_type=""):
-    """Return canonical set of lowercase required skill tags and display labels for a booking."""
+    """Return canonical set of normalized required skill tags and display labels for a booking."""
     rows = db.execute(
         """
         SELECT DISTINCT sc.skill_tag
@@ -106,36 +123,269 @@ def get_booking_required_skills(db, booking_id, fallback_service_type=""):
     ).fetchall()
 
     if not rows and fallback_service_type:
-        names = [n.strip() for n in fallback_service_type.split(",") if n.strip()]
+        names = [n.strip().lower() for n in fallback_service_type.split(",") if n.strip()]
         if names:
             placeholders = ",".join("?" for _ in names)
             rows = db.execute(
-                f"SELECT DISTINCT skill_tag FROM service_catalogue WHERE name IN ({placeholders})",
+                f"SELECT DISTINCT skill_tag FROM service_catalogue WHERE LOWER(TRIM(name)) IN ({placeholders})",
                 names,
             ).fetchall()
 
-    display_skills = sorted({r["skill_tag"].strip() for r in rows if r["skill_tag"]})
-    lower_skills = {s.lower() for s in display_skills}
+    by_norm = {}
+    for r in rows:
+        raw = (r["skill_tag"] or "").strip()
+        if not raw:
+            continue
+        norm = normalize_token(raw)
+        if norm and norm not in by_norm:
+            by_norm[norm] = re.sub(r"\s+", " ", raw)
+
+    display_skills = sorted(by_norm.values())
+    lower_skills = set(by_norm.keys())
     return lower_skills, display_skills
 
 
-def _mechanic_has_date_conflict(db, mechanic_id, preferred_date, exclude_booking_id=None):
-    """Return True if mechanic already has an active assignment on `preferred_date`."""
-    if not preferred_date:
-        return False
+def _find_conflicting_bookings(db, mechanic_id, preferred_date, exclude_booking_id=None):
+    """Return IDs of active bookings assigned to `mechanic_id` on `preferred_date`."""
+    clean_date = (preferred_date or "").strip()
+    if not clean_date:
+        return []
     query = """
         SELECT b.id
         FROM assignments a
         JOIN bookings b ON a.booking_id = b.id
         WHERE a.mechanic_id = ?
-          AND b.preferred_date = ?
+          AND TRIM(b.preferred_date) = ?
           AND b.status IN ('Mechanic Assigned', 'In Progress')
     """
-    params = [mechanic_id, preferred_date]
+    params = [mechanic_id, clean_date]
     if exclude_booking_id is not None:
         query += " AND b.id != ?"
         params.append(exclude_booking_id)
-    return db.execute(query + " LIMIT 1", params).fetchone() is not None
+    rows = db.execute(query + " ORDER BY b.id", params).fetchall()
+    return [r["id"] for r in rows]
+
+
+def _mechanic_has_date_conflict(db, mechanic_id, preferred_date, exclude_booking_id=None):
+    """Return True if mechanic already has an active assignment on `preferred_date`."""
+    return bool(
+        _find_conflicting_bookings(
+            db, mechanic_id, preferred_date, exclude_booking_id=exclude_booking_id
+        )
+    )
+
+
+def evaluate_mechanic_eligibility(
+    db,
+    mech,
+    category_id,
+    required_display=None,
+    required_lower=None,
+    preferred_date=None,
+    exclude_booking_id=None,
+    category_display=None,
+    handled_category_ids=None,
+    handled_categories_text=None,
+):
+    """Evaluate a mechanic against all 6 eligibility rules and return detailed reasons."""
+    reasons = []
+    missing_skills = []
+    conflict_ids = []
+
+    if not mech["is_active"]:
+        reasons.append("Mechanic account is deactivated")
+
+    if not mech["is_verified"]:
+        reasons.append("Has not completed OTP verification")
+
+    raw_avail = (mech["availability_status"] or "").strip()
+    norm_avail = normalize_token(raw_avail)
+    active_jobs = mech["active_jobs"] if "active_jobs" in mech.keys() else None
+    if norm_avail == "on leave":
+        reasons.append("Currently On Leave")
+    elif norm_avail != "available":
+        if active_jobs == 0:
+            reasons.append(
+                f"Currently {raw_avail or 'Unavailable'} (0 active jobs — update status to Available in Manage Mechanics)"
+            )
+        elif active_jobs:
+            reasons.append(f"Currently {raw_avail or 'Unavailable'} ({active_jobs} active job(s))")
+        else:
+            reasons.append(f"Currently {raw_avail or 'Unavailable'}")
+
+    if handled_category_ids is None:
+        cat_rows = db.execute(
+            """
+            SELECT mc.category_id, vc.display_name
+            FROM mechanic_categories mc
+            JOIN vehicle_categories vc ON mc.category_id = vc.id
+            WHERE mc.mechanic_id = ?
+            ORDER BY vc.id
+            """,
+            (mech["id"],),
+        ).fetchall()
+        handled_ids = {r["category_id"] for r in cat_rows}
+        handled_text = ", ".join(r["display_name"] for r in cat_rows)
+    else:
+        handled_ids = set(handled_category_ids)
+        handled_text = handled_categories_text or ""
+
+    if not category_id or int(category_id) not in handled_ids:
+        target_label = category_display or "this vehicle category"
+        reasons.append(
+            f"Does not handle {target_label} (handles: {handled_text or 'None'})"
+        )
+
+    req_disp = list(required_display or [])
+    req_low = set(required_lower or {normalize_token(s) for s in req_disp if normalize_token(s)})
+    mech_skills = parse_skill_set(mech["skills"])
+    if req_low:
+        for disp in req_disp:
+            if normalize_token(disp) not in mech_skills:
+                missing_skills.append(disp)
+        if not req_disp:
+            for norm in sorted(req_low):
+                if norm not in mech_skills:
+                    missing_skills.append(norm)
+        if missing_skills:
+            reasons.append(f"Missing required skill(s): {', '.join(missing_skills)}")
+
+    conflict_ids = _find_conflicting_bookings(
+        db, mech["id"], preferred_date, exclude_booking_id=exclude_booking_id
+    )
+    if conflict_ids:
+        c_str = ", ".join(f"#{cid}" for cid in conflict_ids)
+        reasons.append(f"Scheduling conflict on {(preferred_date or '').strip()} (assigned to {c_str})")
+
+    return {
+        "is_eligible": len(reasons) == 0,
+        "reasons": reasons,
+        "reason_summary": "; ".join(reasons),
+        "missing_skills": missing_skills,
+        "conflict_booking_ids": conflict_ids,
+    }
+
+
+def _fetch_mechanics_overview(db):
+    """Fetch all mechanics with profile, ratings, job counts, and handled category metadata."""
+    rows = db.execute(
+        """
+        SELECT
+            m.id,
+            m.user_id,
+            m.specialization,
+            m.experience_years,
+            m.availability_status,
+            m.profile_photo,
+            m.skills,
+            u.full_name,
+            u.phone,
+            u.email,
+            u.is_active,
+            u.is_verified,
+            (
+                SELECT COUNT(*) FROM assignments a
+                JOIN bookings b ON a.booking_id = b.id
+                WHERE a.mechanic_id = m.id AND b.status IN ('Completed', 'Bill Generated')
+            ) AS completed_jobs,
+            (
+                SELECT COUNT(*) FROM assignments a
+                JOIN bookings b ON a.booking_id = b.id
+                WHERE a.mechanic_id = m.id AND b.status IN ('Mechanic Assigned', 'In Progress')
+            ) AS active_jobs,
+            COALESCE(
+                (SELECT ROUND(AVG(f.overall_rating), 2) FROM feedback f WHERE f.mechanic_id = m.id),
+                0
+            ) AS avg_rating,
+            (SELECT COUNT(*) FROM feedback f WHERE f.mechanic_id = m.id) AS rating_count,
+            (
+                SELECT GROUP_CONCAT(vc2.display_name, ', ')
+                FROM mechanic_categories mc2
+                JOIN vehicle_categories vc2 ON mc2.category_id = vc2.id
+                WHERE mc2.mechanic_id = m.id
+            ) AS categories_handled,
+            (
+                SELECT GROUP_CONCAT(mc3.category_id, ',')
+                FROM mechanic_categories mc3
+                WHERE mc3.mechanic_id = m.id
+            ) AS category_ids_csv
+        FROM mechanics m
+        JOIN users u ON m.user_id = u.id
+        ORDER BY m.experience_years DESC, avg_rating DESC, completed_jobs DESC, u.full_name ASC
+        """
+    ).fetchall()
+    return rows
+
+
+def evaluate_booking_mechanics(db, booking):
+    """Evaluate all mechanics for a booking, highlighting eligible options and exact exclusion reasons."""
+    category_id = booking["category_id"]
+    cat_row = (
+        db.execute(
+            "SELECT display_name FROM vehicle_categories WHERE id = ?", (category_id,)
+        ).fetchone()
+        if category_id
+        else None
+    )
+    category_display = cat_row["display_name"] if cat_row else (booking["vehicle_type"] or "Unknown")
+
+    req_lower, req_display = get_booking_required_skills(
+        db, booking["id"], booking["service_type"]
+    )
+    preferred_mech_id = booking["preferred_mechanic_id"]
+
+    eligible = []
+    ineligible = []
+    preferred_eval = None
+
+    for row in _fetch_mechanics_overview(db):
+        handled_ids = {
+            int(cid)
+            for cid in (row["category_ids_csv"] or "").split(",")
+            if cid.strip().isdigit()
+        }
+        ev = evaluate_mechanic_eligibility(
+            db,
+            row,
+            category_id=category_id,
+            required_display=req_display,
+            required_lower=req_lower,
+            preferred_date=booking["preferred_date"],
+            exclude_booking_id=booking["id"],
+            category_display=category_display,
+            handled_category_ids=handled_ids,
+            handled_categories_text=row["categories_handled"],
+        )
+        item = dict(row)
+        item.update(ev)
+        item["is_preferred"] = preferred_mech_id is not None and row["id"] == preferred_mech_id
+
+        if item["is_preferred"]:
+            preferred_eval = item
+
+        if ev["is_eligible"]:
+            eligible.append(item)
+        else:
+            ineligible.append(item)
+
+    eligible.sort(
+        key=lambda x: (
+            1 if x["is_preferred"] else 0,
+            x["experience_years"],
+            x["avg_rating"],
+            x["completed_jobs"],
+        ),
+        reverse=True,
+    )
+    ineligible.sort(key=lambda x: (1 if x["is_preferred"] else 0, x["experience_years"]), reverse=True)
+
+    return {
+        "eligible": eligible,
+        "ineligible": ineligible,
+        "preferred": preferred_eval,
+        "required_skills": req_display,
+        "category_display": category_display,
+    }
 
 
 def find_matching_mechanics(
@@ -168,7 +418,7 @@ def find_matching_mechanics(
                 clean_ids,
             ).fetchall()
             required_skills = {
-                r["skill_tag"].strip().lower() for r in skill_rows if r["skill_tag"]
+                normalize_token(r["skill_tag"]) for r in skill_rows if normalize_token(r["skill_tag"])
             }
 
     candidates = db.execute(
@@ -211,18 +461,14 @@ def find_matching_mechanics(
         WHERE mc.category_id = ?
           AND u.is_active = 1
           AND u.is_verified = 1
-          AND m.availability_status = 'Available'
+          AND LOWER(TRIM(m.availability_status)) = 'available'
         """,
         (category_id,),
     ).fetchall()
 
     qualified = []
     for row in candidates:
-        mech_skills = {
-            s.strip().lower()
-            for s in (row["skills"] or "").split(",")
-            if s.strip()
-        }
+        mech_skills = parse_skill_set(row["skills"])
         if required_skills and not required_skills.issubset(mech_skills):
             # Reject incomplete skill matches when multiple services are requested
             continue
@@ -260,7 +506,12 @@ def validate_mechanic_assignment(db, booking, mechanic_id):
 
     mech = db.execute(
         """
-        SELECT m.*, u.full_name, u.is_active, u.is_verified
+        SELECT m.*, u.full_name, u.is_active, u.is_verified,
+               (
+                   SELECT COUNT(*) FROM assignments a
+                   JOIN bookings b ON a.booking_id = b.id
+                   WHERE a.mechanic_id = m.id AND b.status IN ('Mechanic Assigned', 'In Progress')
+               ) AS active_jobs
         FROM mechanics m
         JOIN users u ON m.user_id = u.id
         WHERE m.id = ?
@@ -274,10 +525,12 @@ def validate_mechanic_assignment(db, booking, mechanic_id):
         return None, f"Cannot assign {mech['full_name']}: mechanic account is deactivated."
     if not mech["is_verified"]:
         return None, f"Cannot assign {mech['full_name']}: mechanic has not completed OTP verification."
-    if mech["availability_status"] == "On Leave":
+
+    avail = (mech["availability_status"] or "").strip()
+    if normalize_token(avail) == "on leave":
         return None, f"Cannot assign {mech['full_name']}: mechanic is currently On Leave."
-    if mech["availability_status"] != "Available":
-        return None, f"Cannot assign {mech['full_name']}: mechanic is currently {mech['availability_status']}."
+    if normalize_token(avail) != "available":
+        return None, f"Cannot assign {mech['full_name']}: mechanic is currently {avail or 'Unavailable'}."
 
     vehicle_category_id = booking["category_id"]
     handles_category = db.execute(
@@ -293,10 +546,8 @@ def validate_mechanic_assignment(db, booking, mechanic_id):
     required_lower, required_display = get_booking_required_skills(
         db, booking["id"], booking["service_type"]
     )
-    mech_skills = {
-        s.strip().lower() for s in (mech["skills"] or "").split(",") if s.strip()
-    }
-    missing = [s for s in required_display if s.lower() not in mech_skills]
+    mech_skills = parse_skill_set(mech["skills"])
+    missing = [s for s in required_display if normalize_token(s) not in mech_skills]
     if required_lower and missing:
         return (
             None,

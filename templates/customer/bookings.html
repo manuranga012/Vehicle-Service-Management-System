@@ -49,8 +49,22 @@
               <strong>{{ b.preferred_date }}</strong>
             </div>
             <div class="meta-item">
-              <small>Assigned Mechanic</small>
+              <small>Preferred Mechanic</small>
+              {% if b.preferred_mechanic_name %}
+                <strong style="color: var(--blue-600);">{{ b.preferred_mechanic_name }}</strong>
+                {% if b.preferred_mechanic_specialization %}
+                  <div style="font-size: 0.78rem; color: var(--text-muted);">{{ b.preferred_mechanic_specialization }}</div>
+                {% endif %}
+              {% else %}
+                <span style="color: var(--text-muted); font-size: 0.88rem;">No preference selected</span>
+              {% endif %}
+            </div>
+            <div class="meta-item">
+              <small>Assigned Mechanic &amp; Assignment Status</small>
               {% if b.mechanic_name %}
+                <div style="margin-bottom:0.2rem;">
+                  <span class="status-badge status-completed" style="font-size:0.72rem;">Assignment Status: Assigned</span>
+                </div>
                 <strong>{{ b.mechanic_name }}</strong>
                 <div style="font-size: 0.82rem; color: var(--text-muted);">
                   {{ b.mechanic_specialization }} ({{ b.mechanic_experience }} yrs exp)<br>
@@ -59,8 +73,16 @@
                     &bull; <span class="star-rating">&#9733; {{ b.mechanic_rating }}/5</span>
                   {% endif %}
                 </div>
+              {% elif b.status == 'Booking Rejected' %}
+                <div style="margin-bottom:0.2rem;">
+                  <span class="status-badge status-rejected" style="font-size:0.72rem;">Assignment Status: Cancelled</span>
+                </div>
+                <span style="color: var(--text-muted); font-size: 0.88rem;">Not Assigned (Booking Rejected)</span>
               {% else %}
-                <span style="color: var(--text-muted); font-size: 0.88rem;">Pending assignment</span>
+                <div style="margin-bottom:0.2rem;">
+                  <span class="status-badge status-approved" style="font-size:0.72rem;">Assignment Status: Pending</span>
+                </div>
+                <span style="color: var(--text-muted); font-size: 0.88rem;">Awaiting Admin Assignment</span>
               {% endif %}
             </div>
             {% if b.bill_id %}

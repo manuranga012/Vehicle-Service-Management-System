@@ -258,6 +258,22 @@ def update_job(booking_id):
         )
 
     create_notification(db, job["customer_id"], booking_id, notif_title, notif_msg)
+
+    if new_status == "Completed":
+        remaining_active = db.execute(
+            """
+            SELECT COUNT(*) FROM assignments a
+            JOIN bookings b ON a.booking_id = b.id
+            WHERE a.mechanic_id = ? AND b.status IN ('Mechanic Assigned', 'In Progress')
+            """,
+            (mech["id"],),
+        ).fetchone()[0]
+        if remaining_active == 0 and (mech["availability_status"] or "").strip().lower() == "busy":
+            db.execute(
+                "UPDATE mechanics SET availability_status = 'Available' WHERE id = ?",
+                (mech["id"],),
+            )
+
     db.commit()
 
     if new_status == "Completed":

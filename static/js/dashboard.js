@@ -316,7 +316,9 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       try {
-        const res = await fetch(`/customer/api/vehicle-services/${vehicleId}`);
+        const dateInput = document.getElementById("bookDate");
+        const q = dateInput && dateInput.value ? `?preferred_date=${encodeURIComponent(dateInput.value)}` : "";
+        const res = await fetch(`/customer/api/vehicle-services/${vehicleId}${q}`);
         if (!res.ok) return;
         const data = await res.json();
 

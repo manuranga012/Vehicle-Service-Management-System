@@ -10,6 +10,7 @@ from backend.email_service import deliver_otp
 from backend.security import create_otp_record
 from backend.services import (
     create_notification,
+    evaluate_booking_mechanics,
     find_matching_mechanics,
     get_booking_required_skills,
     validate_mechanic_assignment,
@@ -124,6 +125,7 @@ def dashboard():
             v.vehicle_type,
             v.subcategory,
             mu.full_name AS mechanic_name,
+            pmu.full_name AS preferred_mechanic_name,
             bi.id AS bill_id
         FROM bookings b
         JOIN users c ON b.customer_id = c.id
@@ -131,6 +133,8 @@ def dashboard():
         LEFT JOIN assignments a ON b.id = a.booking_id
         LEFT JOIN mechanics m ON a.mechanic_id = m.id
         LEFT JOIN users mu ON m.user_id = mu.id
+        LEFT JOIN mechanics pm ON b.preferred_mechanic_id = pm.id
+        LEFT JOIN users pmu ON pm.user_id = pmu.id
         LEFT JOIN bills bi ON b.id = bi.booking_id
         ORDER BY b.created_at DESC, b.id DESC
         LIMIT 8
@@ -342,6 +346,7 @@ def bookings():
     booking_rows = db.execute(query, params).fetchall()
 
     qualified_by_booking = {}
+    eval_by_booking = {}
     updates_by_booking = {}
 
     if booking_rows:
@@ -357,10 +362,8 @@ def bookings():
             """,
             ids,
         ).fetchall()
-        service_ids_by_booking = {}
         service_estimate_by_booking = {}
         for bs in bs_rows:
-            service_ids_by_booking.setdefault(bs["booking_id"], []).append(bs["service_id"])
             service_estimate_by_booking[bs["booking_id"]] = (
                 service_estimate_by_booking.get(bs["booking_id"], Decimal("0.00"))
                 + Decimal(str(bs["estimated_price"] or 0))
@@ -368,28 +371,11 @@ def bookings():
 
         required_skills_by_booking = {}
         for row in booking_rows:
-            _, req_display = get_booking_required_skills(db, row["id"], row["service_type"])
-            required_skills_by_booking[row["id"]] = req_display
+            eval_res = evaluate_booking_mechanics(db, row)
+            eval_by_booking[row["id"]] = eval_res
+            required_skills_by_booking[row["id"]] = eval_res["required_skills"]
             if row["status"] in ("Booking Approved", "Mechanic Assigned"):
-                s_ids = service_ids_by_booking.get(row["id"], [])
-                if not s_ids and row["service_type"]:
-                    names = [n.strip() for n in row["service_type"].split(",") if n.strip()]
-                    if names:
-                        ph = ",".join("?" for _ in names)
-                        s_ids = [
-                            r["id"]
-                            for r in db.execute(
-                                f"SELECT id FROM service_catalogue WHERE name IN ({ph})",
-                                names,
-                            ).fetchall()
-                        ]
-                qualified_by_booking[row["id"]] = find_matching_mechanics(
-                    db,
-                    row["category_id"],
-                    s_ids,
-                    preferred_date=row["preferred_date"],
-                    exclude_booking_id=row["id"],
-                )
+                qualified_by_booking[row["id"]] = eval_res["eligible"]
 
         update_rows = db.execute(
             f"""
@@ -425,6 +411,7 @@ def bookings():
         bookings=booking_rows,
         mechanics=all_active_mechanics,
         qualified_by_booking=qualified_by_booking,
+        eval_by_booking=eval_by_booking,
         required_skills_by_booking=required_skills_by_booking,
         service_estimate_by_booking=service_estimate_by_booking,
         updates_by_booking=updates_by_booking,

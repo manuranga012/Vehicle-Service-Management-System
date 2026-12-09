@@ -83,14 +83,21 @@
               </div>
             </div>
 
-            {% if b.mechanic_name %}
-              <div style="font-size: 0.84rem; color: var(--navy-900);">
-                <strong>Mechanic:</strong> {{ b.mechanic_name }} ({{ b.mechanic_experience }} yrs exp)
+            <div style="font-size: 0.84rem; color: var(--navy-900); margin-top: 0.35rem;">
+              {% if b.preferred_mechanic_name %}
+                <span><strong>Preferred Mechanic:</strong> {{ b.preferred_mechanic_name }}</span> &bull;
+              {% endif %}
+              {% if b.mechanic_name %}
+                <span><strong>Assigned Mechanic:</strong> {{ b.mechanic_name }} ({{ b.mechanic_experience }} yrs exp)</span>
                 {% if b.mechanic_rating > 0 %}
                   &bull; <span class="star-rating">&#9733; {{ b.mechanic_rating }}/5</span>
                 {% endif %}
-              </div>
-            {% endif %}
+                &bull; <strong style="color:var(--success);">Assigned</strong>
+              {% else %}
+                <span><strong>Assigned Mechanic:</strong> Awaiting Admin Assignment</span> &bull;
+                <span style="color:var(--blue-600); font-weight:600;">Pending</span>
+              {% endif %}
+            </div>
           </div>
         {% endfor %}
         <a href="{{ url_for('customer.bookings') }}" class="btn btn-primary btn-sm">View All Bookings &amp; Feedback</a>

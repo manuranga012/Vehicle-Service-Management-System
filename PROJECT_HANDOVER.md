@@ -10,8 +10,9 @@
 
 All core modules plus the v2.0 features and v3.0 security/integrity hardening have been implemented and verified while preserving all pre-existing data in `database/vsms.db`:
 
-- **Strict Mechanic Assignment & Full Skill Matching (`backend/services.py`, `backend/routes/admin_routes.py`):**
-  - Enforces active status, OTP verification, `Available` availability (rejects `Busy` and `On Leave`), vehicle category compatibility, **100% skill coverage across all selected services**, and **same-date conflict prevention** on the backend (`validate_mechanic_assignment`).
+- **Strict Mechanic Assignment, Preference Tracking & Auto-Release (`backend/services.py`, `backend/routes/admin_routes.py`, `backend/routes/customer_routes.py`, `backend/routes/mechanic_routes.py`):**
+  - Enforces normalized skill/whitespace comparison, active status, OTP verification, `Available` availability (rejects `Busy` and `On Leave`), vehicle category compatibility (distinguishing *With Gear* vs *Without Gear*), **100% skill coverage across all selected services**, and **same-date conflict prevention**.
+  - Preserves `preferred_mechanic_id` on bookings, displays exact per-mechanic eligibility diagnostics (or highlights eligible preferred mechanics) for Admin assignment, clearly separates `Preferred Mechanic` vs `Assigned Mechanic` (`Awaiting Admin Assignment`, `Pending`/`Assigned` badge) on Customer & Admin views, and automatically resets `Busy` mechanics to `Available` when they complete their last active job (plus startup reconciliation in `database/init_db.py`).
 - **OTP Verification & Resend Cooldown (`backend/security.py`, `backend/email_service.py`):**
   - Secure 6-digit hashed OTPs (`otp_verifications`), 10-minute expiration, 5-attempt limit, single-use enforcement, and 60-second resend cooldown (`check_resend_cooldown`).
   - Supports environment-configured SMTP (`STARTTLS` / `SMTP_SSL`) and a dev-only Sandbox OTP mode automatically disabled in `production`.

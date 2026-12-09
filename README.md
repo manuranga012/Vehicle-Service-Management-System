@@ -20,10 +20,11 @@ The **Vehicle Service Management System (VSMS)** is a full-stack, role-based web
 - **Accurate Vehicle Categories & Compatible Service Catalogue:**
   - Supports **Two Wheeler** (*With Gear*, *Without Gear*), **Four Wheeler**, and **Electric Vehicle (EV)** (*Electric Two Wheeler*, *Electric Four Wheeler*) with fuel types.
   - Dynamic frontend filtering and strict backend validation preventing incompatible vehicle-service bookings.
-- **Strict Mechanic Skill Matching & Conflict-Free Assignment:**
-  - Matches mechanics only when they are active, OTP-verified, `Available` (not `Busy` or `On Leave`), handle the vehicle's category, possess **ALL** required skill tags for all selected services, and have no conflicting active job on the same preferred date.
+- **Strict Mechanic Skill Matching, Preference Handling & Conflict-Free Assignment:**
+  - Matches mechanics only when they are active, OTP-verified, `Available` (not `Busy` or `On Leave`), handle the vehicle's category, possess **ALL** normalized required skill tags for all selected services, and have no conflicting active job on the same preferred date.
+  - Preserves customer-selected `preferred_mechanic_id`, clearly displays Preferred Mechanic vs. Assigned Mechanic and `Pending`/`Assigned` status, highlights eligible preferred mechanics in the Admin panel, explains exact ineligibility reasons (Busy/On Leave, missing skills, incompatible vehicle category, pending OTP, or schedule conflict), and auto-releases `Busy` mechanics back to `Available` when their last active job completes.
 - **Customer Notifications, Decimal Billing & Feedback:**
-  - Deduplicated in-app SQLite notifications (plus optional SMTP email alerts) for every workflow event, with unread count bell and mark-as-read controls.
+  - Deduplicated in-app SQLite notifications (plus optional SMTP email alerts) for every workflow event, with automatic read-on-open bell dropdown and `/customer/notifications` panel syncing.
   - Exact `Decimal` billing (`ROUND_HALF_UP`) supporting service charges, labour charges, additional/parts charges, and optional tax percentage, with Print / Save as PDF invoices.
   - Post-completion 1–5 star ratings and comments per booking (preventing pre-completion or duplicate feedback).
 

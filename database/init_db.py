@@ -90,6 +90,22 @@ def _apply_safe_migrations(conn):
         )
         conn.execute("DROP TABLE otp_verifications_legacy")
 
+    # Reconcile stale 'Busy' status for mechanics who have no active assigned/in-progress jobs
+    conn.execute(
+        """
+        UPDATE mechanics
+        SET availability_status = 'Available'
+        WHERE LOWER(TRIM(availability_status)) = 'busy'
+          AND NOT EXISTS (
+              SELECT 1
+              FROM assignments a
+              JOIN bookings b ON a.booking_id = b.id
+              WHERE a.mechanic_id = mechanics.id
+                AND b.status IN ('Mechanic Assigned', 'In Progress')
+          )
+        """
+    )
+
 
 def seed_vehicle_categories_and_services(conn):
     """Ensure standard vehicle categories and compatible service catalogue exist."""

@@ -98,7 +98,17 @@
               </td>
               <td>{{ b.service_type }}</td>
               <td>{{ b.preferred_date }}</td>
-              <td>{{ b.mechanic_name or 'Unassigned' }}</td>
+              <td>
+                {% if b.mechanic_name %}
+                  <strong>{{ b.mechanic_name }}</strong><br>
+                  <small style="color: var(--success);">Assigned</small>
+                {% else %}
+                  <span style="color: var(--text-muted);">Awaiting Assignment</span>
+                  {% if b.preferred_mechanic_name %}
+                    <br><small style="color: var(--blue-600);">Preferred: {{ b.preferred_mechanic_name }}</small>
+                  {% endif %}
+                {% endif %}
+              </td>
               <td>{{ status_badge(b.status) }}</td>
               <td>
                 {% if b.bill_id %}

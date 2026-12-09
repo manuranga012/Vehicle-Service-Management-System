@@ -1215,6 +1215,274 @@ class TestVSMSUpgraded(unittest.TestCase):
         conn.close()
         self.assertEqual(final_unread, 0)
 
+    def test_preferred_mechanic_selection_eligibility_reasons_and_busy_release(self):
+        """Test Booking #8 scenario (Without Gear + Belt Inspection), all 8 preference/assignment scenarios, and skill/category normalization."""
+        from backend.services import evaluate_booking_mechanics, parse_skill_set
+
+        # Verify skill normalization handles casing and extra whitespace cleanly
+        norm_skills = parse_skill_set("  cvt  &  belt ,  Engine   Oil ")
+        self.assertIn("cvt & belt", norm_skills)
+        self.assertIn("engine oil", norm_skills)
+
+        conn = create_connection(self.db_path)
+        try:
+            tw_ng_cat_id = conn.execute(
+                "SELECT id FROM vehicle_categories WHERE display_name = 'Two Wheeler - Without Gear'"
+            ).fetchone()["id"]
+            belt_svc_id = conn.execute(
+                "SELECT id FROM service_catalogue WHERE name = 'Belt Inspection'"
+            ).fetchone()["id"]
+            rajesh_id = conn.execute(
+                "SELECT m.id FROM mechanics m JOIN users u ON m.user_id = u.id WHERE u.email = 'rajesh.mechanic@vsms.com'"
+            ).fetchone()["id"]
+            vikram_id = conn.execute(
+                "SELECT m.id FROM mechanics m JOIN users u ON m.user_id = u.id WHERE u.email = 'vikram.mechanic@vsms.com'"
+            ).fetchone()["id"]
+            anita_id = conn.execute(
+                "SELECT m.id FROM mechanics m JOIN users u ON m.user_id = u.id WHERE u.email = 'anita.mechanic@vsms.com'"
+            ).fetchone()["id"]
+            # Make an OTP-unverified mechanic who handles Two Wheeler - Without Gear and CVT & Belt
+            unverified_cur = conn.execute(
+                """
+                INSERT INTO users (full_name, email, phone, address, password_hash, role, is_active, is_verified, must_change_password)
+                VALUES ('Unverified Mech', 'unverified.mech@vsms.com', '9800001122', 'Workshop', 'hash', 'mechanic', 1, 0, 0)
+                """
+            )
+            unverified_uid = unverified_cur.lastrowid
+            unverified_mech_id = conn.execute(
+                """
+                INSERT INTO mechanics (user_id, specialization, experience_years, availability_status, profile_photo, skills)
+                VALUES (?, 'Scooter CVT', 4, 'Available', '', 'CVT & Belt')
+                """,
+                (unverified_uid,),
+            ).lastrowid
+            conn.execute(
+                "INSERT INTO mechanic_categories (mechanic_id, category_id) VALUES (?, ?)",
+                (unverified_mech_id, tw_ng_cat_id),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        # Customer registers TVS NTROQ 2018 (Two Wheeler - Without Gear)
+        self.login("priya@example.com", "Cust@123")
+        self._post(
+            "/customer/vehicles/add",
+            {
+                "registration_number": "KA04JU2288",
+                "brand": "TVS NTORQ",
+                "model": "2018",
+                "vehicle_type": "Two Wheeler",
+                "category_id": str(tw_ng_cat_id),
+                "fuel_type": "Petrol",
+                "year": "2018",
+            },
+            form_page="/customer/vehicles",
+        )
+        conn = create_connection(self.db_path)
+        ntorq_id = conn.execute(
+            "SELECT id FROM vehicles WHERE registration_number = 'KA04JU2288'"
+        ).fetchone()["id"]
+        # Find Rajesh's currently active Booking #3 so we can complete it later and verify auto-release from Busy -> Available
+        rajesh_active_booking = conn.execute(
+            """
+            SELECT b.id FROM bookings b
+            JOIN assignments a ON a.booking_id = b.id
+            WHERE a.mechanic_id = ? AND b.status IN ('Mechanic Assigned', 'In Progress')
+            LIMIT 1
+            """,
+            (rajesh_id,),
+        ).fetchone()["id"]
+        conn.close()
+
+        slot_busy = (date.today() + timedelta(days=2)).isoformat()
+        slot_skill_missing = (date.today() + timedelta(days=3)).isoformat()
+        slot_diff_cat = (date.today() + timedelta(days=4)).isoformat()
+        slot_unverified = (date.today() + timedelta(days=5)).isoformat()
+        slot_alt = (date.today() + timedelta(days=6)).isoformat()
+
+        # Scenario 2: Customer selects Rajesh (who has CVT & Belt + Without Gear, currently Busy)
+        r_busy = self._post(
+            "/customer/book-service",
+            {
+                "vehicle_id": str(ntorq_id),
+                "service_ids": [str(belt_svc_id)],
+                "preferred_mechanic_id": str(rajesh_id),
+                "preferred_date": slot_busy,
+                "issue_description": "Scenario 2 - busy preferred",
+            },
+            form_page="/customer/book-service",
+            follow_redirects=True,
+        )
+        self.assertIn(b"Preferred Mechanic", r_busy.data)
+        self.assertIn(b"Rajesh Sharma", r_busy.data)
+        self.assertIn(b"Awaiting Admin Assignment", r_busy.data)
+        self.assertIn(b"Assignment Status: Pending", r_busy.data)
+
+        # Scenario 3: Customer selects Vikram (handles Without Gear, missing CVT & Belt)
+        self._post(
+            "/customer/book-service",
+            {
+                "vehicle_id": str(ntorq_id),
+                "service_ids": [str(belt_svc_id)],
+                "preferred_mechanic_id": str(vikram_id),
+                "preferred_date": slot_skill_missing,
+                "issue_description": "Scenario 3 - missing skill preferred",
+            },
+            form_page="/customer/book-service",
+        )
+
+        # Scenario 4: Customer selects Anita (handles different categories, not Two Wheeler - Without Gear)
+        self._post(
+            "/customer/book-service",
+            {
+                "vehicle_id": str(ntorq_id),
+                "service_ids": [str(belt_svc_id)],
+                "preferred_mechanic_id": str(anita_id),
+                "preferred_date": slot_diff_cat,
+                "issue_description": "Scenario 4 - different category preferred",
+            },
+            form_page="/customer/book-service",
+        )
+
+        # Scenario 5: Customer selects OTP-unverified mechanic
+        self._post(
+            "/customer/book-service",
+            {
+                "vehicle_id": str(ntorq_id),
+                "service_ids": [str(belt_svc_id)],
+                "preferred_mechanic_id": str(unverified_mech_id),
+                "preferred_date": slot_unverified,
+                "issue_description": "Scenario 5 - unverified preferred",
+            },
+            form_page="/customer/book-service",
+        )
+        self.logout()
+
+        # Look up the 4 newly created booking IDs
+        conn = create_connection(self.db_path)
+        try:
+            rows = conn.execute(
+                "SELECT id, preferred_date, preferred_mechanic_id FROM bookings WHERE vehicle_id = ? ORDER BY id ASC",
+                (ntorq_id,),
+            ).fetchall()
+            self.assertEqual(len(rows), 4)
+            b_busy_id, b_skill_id, b_cat_id, b_unver_id = [r["id"] for r in rows]
+            self.assertEqual(rows[0]["preferred_mechanic_id"], rajesh_id)
+            self.assertEqual(rows[1]["preferred_mechanic_id"], vikram_id)
+            self.assertEqual(rows[2]["preferred_mechanic_id"], anita_id)
+            self.assertEqual(rows[3]["preferred_mechanic_id"], unverified_mech_id)
+        finally:
+            conn.close()
+
+        # Admin approves all 4 and checks exact diagnostics on /admin/bookings
+        self.login("admin@vsms.com", "Admin@123")
+        for bid in (b_busy_id, b_skill_id, b_cat_id, b_unver_id):
+            self._post(f"/admin/bookings/{bid}/approve", form_page="/admin/bookings")
+
+        admin_bookings_res = self.client.get("/admin/bookings")
+        self.assertIn(b"Currently Busy", admin_bookings_res.data)
+        self.assertIn(b"Missing required skill(s): CVT &amp; Belt", admin_bookings_res.data)
+        self.assertIn(b"Does not handle Two Wheeler - Without Gear", admin_bookings_res.data)
+        self.assertIn(b"Has not completed OTP verification", admin_bookings_res.data)
+
+        # Assigning any of these unsuitable preferred mechanics must still fail on backend
+        self.assertIn(
+            b"currently Busy",
+            self._post(f"/admin/bookings/{b_busy_id}/assign", {"mechanic_id": str(rajesh_id)}, form_page="/admin/bookings", follow_redirects=True).data,
+        )
+        self.assertIn(
+            b"missing required skill(s): CVT &amp; Belt",
+            self._post(f"/admin/bookings/{b_skill_id}/assign", {"mechanic_id": str(vikram_id)}, form_page="/admin/bookings", follow_redirects=True).data,
+        )
+        self.assertIn(
+            b"does not handle this vehicle category",
+            self._post(f"/admin/bookings/{b_cat_id}/assign", {"mechanic_id": str(anita_id)}, form_page="/admin/bookings", follow_redirects=True).data,
+        )
+        self.assertIn(
+            b"not completed OTP verification",
+            self._post(f"/admin/bookings/{b_unver_id}/assign", {"mechanic_id": str(unverified_mech_id)}, form_page="/admin/bookings", follow_redirects=True).data,
+        )
+        self.logout()
+
+        # Complete Rajesh's only active job (Booking #3) -> his availability must auto-release from 'Busy' to 'Available'!
+        self.login("rajesh.mechanic@vsms.com", "Mech@123")
+        self._post(
+            f"/mechanic/jobs/{rajesh_active_booking}/update",
+            {"status": "Completed", "repair_notes": "All checks done."},
+            form_page="/mechanic/jobs",
+        )
+        self.logout()
+
+        conn = create_connection(self.db_path)
+        try:
+            rajesh_avail = conn.execute(
+                "SELECT availability_status FROM mechanics WHERE id = ?", (rajesh_id,)
+            ).fetchone()["availability_status"]
+            self.assertEqual(rajesh_avail, "Available")
+            b_busy_row = conn.execute(
+                """
+                SELECT b.*, v.category_id, v.vehicle_type FROM bookings b
+                JOIN vehicles v ON b.vehicle_id = v.id WHERE b.id = ?
+                """,
+                (b_busy_id,),
+            ).fetchone()
+            ev_now = evaluate_booking_mechanics(conn, b_busy_row)
+            self.assertTrue(any(m["id"] == rajesh_id and m["is_preferred"] for m in ev_now["eligible"]))
+        finally:
+            conn.close()
+
+        # Scenario 1 & 6 & 8: Now Rajesh is Available & eligible; Admin sees him highlighted and assigns preferred mechanic Rajesh!
+        self.login("admin@vsms.com", "Admin@123")
+        admin_page_now = self.client.get("/admin/bookings")
+        self.assertIn(b"Customer Preferred Mechanic:", admin_page_now.data)
+        self.assertIn(b"Eligible &amp; Available", admin_page_now.data)
+
+        assign_pref = self._post(
+            f"/admin/bookings/{b_busy_id}/assign",
+            {"mechanic_id": str(rajesh_id), "notes": "Assigned customer preferred mechanic Rajesh."},
+            form_page="/admin/bookings",
+            follow_redirects=True,
+        )
+        self.assertIn(b"Rajesh Sharma assigned", assign_pref.data)
+
+        # Scenario 7: Preferred mechanic was Vikram (missing CVT & Belt), so Admin assigns different eligible mechanic (Rajesh)
+        assign_alt = self._post(
+            f"/admin/bookings/{b_skill_id}/assign",
+            {"mechanic_id": str(rajesh_id), "notes": "Assigned qualified CVT specialist Rajesh instead of Vikram."},
+            form_page="/admin/bookings",
+            follow_redirects=True,
+        )
+        self.assertIn(b"Rajesh Sharma assigned", assign_alt.data)
+        self.logout()
+
+        # Customer creates one fresh booking (Scenario 1) picking eligible Rajesh -> preference saved cleanly
+        self.login("priya@example.com", "Cust@123")
+        s1_res = self._post(
+            "/customer/book-service",
+            {
+                "vehicle_id": str(ntorq_id),
+                "service_ids": [str(belt_svc_id)],
+                "preferred_mechanic_id": str(rajesh_id),
+                "preferred_date": slot_alt,
+                "issue_description": "Scenario 1 - eligible preferred",
+            },
+            form_page="/customer/book-service",
+            follow_redirects=True,
+        )
+        self.assertNotIn(b"eligibility issue", s1_res.data)
+        # Customer bookings page clearly shows both Preferred Mechanic, Assigned Mechanic, Assignment Status, and notification
+        cust_bookings = self.client.get("/customer/bookings")
+        self.assertIn(b"Preferred Mechanic", cust_bookings.data)
+        self.assertIn(b"Rajesh Sharma", cust_bookings.data)
+        self.assertIn(b"Assignment Status: Assigned", cust_bookings.data)
+        self.assertIn(b"Assignment Status: Pending", cust_bookings.data)
+        self.assertIn(b"Awaiting Admin Assignment", cust_bookings.data)
+
+        notif_res = self.client.get("/customer/notifications")
+        self.assertIn(b"Mechanic Assigned", notif_res.data)
+        self.assertIn(b"Rajesh Sharma", notif_res.data)
+
 
 if __name__ == "__main__":
     unittest.main()

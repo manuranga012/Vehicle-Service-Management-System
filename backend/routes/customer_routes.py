@@ -6,6 +6,7 @@ from flask import Blueprint, abort, flash, g, jsonify, redirect, render_template
 from backend.auth import role_required
 from backend.services import (
     create_notification,
+    evaluate_mechanic_eligibility,
     find_matching_mechanics,
     get_compatible_services_for_category,
     validate_booking_services,
@@ -74,6 +75,7 @@ def dashboard():
             mu.phone AS mechanic_phone,
             m.specialization AS mechanic_specialization,
             m.experience_years AS mechanic_experience,
+            pmu.full_name AS preferred_mechanic_name,
             COALESCE((SELECT ROUND(AVG(f2.overall_rating), 2) FROM feedback f2 WHERE f2.mechanic_id = m.id), 0) AS mechanic_rating,
             bi.id AS bill_id,
             bi.total_amount AS bill_amount,
@@ -83,6 +85,8 @@ def dashboard():
         LEFT JOIN assignments a ON b.id = a.booking_id
         LEFT JOIN mechanics m ON a.mechanic_id = m.id
         LEFT JOIN users mu ON m.user_id = mu.id
+        LEFT JOIN mechanics pm ON b.preferred_mechanic_id = pm.id
+        LEFT JOIN users pmu ON pm.user_id = pmu.id
         LEFT JOIN bills bi ON b.id = bi.booking_id
         LEFT JOIN feedback f ON b.id = f.booking_id
         WHERE b.customer_id = ?
@@ -464,18 +468,40 @@ def book_service():
             if svc_err:
                 flash(svc_err, "danger")
             else:
+                pref_note = ""
                 if preferred_mechanic_id:
-                    qualified_ids = {
-                        m["id"]
-                        for m in find_matching_mechanics(
-                            db,
-                            vehicle["category_id"],
-                            [s["id"] for s in valid_services],
-                            preferred_date=valid_date,
-                        )
-                    }
-                    if preferred_mechanic_id not in qualified_ids:
+                    pref_mech = db.execute(
+                        """
+                        SELECT m.*, u.full_name, u.is_active, u.is_verified,
+                               (
+                                   SELECT COUNT(*) FROM assignments a
+                                   JOIN bookings b ON a.booking_id = b.id
+                                   WHERE a.mechanic_id = m.id AND b.status IN ('Mechanic Assigned', 'In Progress')
+                               ) AS active_jobs
+                        FROM mechanics m
+                        JOIN users u ON m.user_id = u.id
+                        WHERE m.id = ?
+                        """,
+                        (preferred_mechanic_id,),
+                    ).fetchone()
+                    if pref_mech is None:
                         preferred_mechanic_id = None
+                    else:
+                        req_disp = sorted({s["skill_tag"].strip() for s in valid_services if s["skill_tag"]})
+                        ev = evaluate_mechanic_eligibility(
+                            db,
+                            pref_mech,
+                            category_id=vehicle["category_id"],
+                            required_display=req_disp,
+                            preferred_date=valid_date,
+                            category_display=vehicle["category_display"] or vehicle["vehicle_type"],
+                        )
+                        if not ev["is_eligible"]:
+                            pref_note = (
+                                f" Note: Preferred mechanic {pref_mech['full_name']} has been saved, "
+                                f"but currently has an eligibility issue ({ev['reason_summary']}); "
+                                "Admin will review assignment."
+                            )
 
                 service_names_summary = ", ".join(s["name"] for s in valid_services)
                 cursor = db.execute(
@@ -518,8 +544,8 @@ def book_service():
                 )
                 db.commit()
                 flash(
-                    f"Service appointment #{booking_id} requested successfully! Track progress below.",
-                    "success",
+                    f"Service appointment #{booking_id} requested successfully! Track progress below.{pref_note}",
+                    "success" if not pref_note else "info",
                 )
                 return redirect(url_for("customer.bookings"))
 
@@ -532,7 +558,9 @@ def book_service():
         else []
     )
     initial_mechanics = (
-        find_matching_mechanics(db, initial_vehicle["category_id"])
+        find_matching_mechanics(
+            db, initial_vehicle["category_id"], preferred_date=date.today().isoformat()
+        )
         if initial_vehicle
         else []
     )
@@ -568,6 +596,9 @@ def bookings():
             mu.phone AS mechanic_phone,
             m.specialization AS mechanic_specialization,
             m.experience_years AS mechanic_experience,
+            pmu.full_name AS preferred_mechanic_name,
+            pm.specialization AS preferred_mechanic_specialization,
+            pm.availability_status AS preferred_mechanic_availability,
             COALESCE((SELECT ROUND(AVG(f2.overall_rating), 2) FROM feedback f2 WHERE f2.mechanic_id = m.id), 0) AS mechanic_rating,
             a.assigned_at,
             bi.id AS bill_id,
@@ -587,6 +618,8 @@ def bookings():
         LEFT JOIN assignments a ON b.id = a.booking_id
         LEFT JOIN mechanics m ON a.mechanic_id = m.id
         LEFT JOIN users mu ON m.user_id = mu.id
+        LEFT JOIN mechanics pm ON b.preferred_mechanic_id = pm.id
+        LEFT JOIN users pmu ON pm.user_id = pmu.id
         LEFT JOIN bills bi ON b.id = bi.booking_id
         LEFT JOIN feedback f ON b.id = f.booking_id
         WHERE b.customer_id = ?
